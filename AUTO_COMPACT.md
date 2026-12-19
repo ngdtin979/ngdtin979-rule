@@ -4,7 +4,10 @@ description: "Huong dan bat tu dong nen ngu canh (/compact) trong OpenCode v2 qu
 ---
 # Hướng dẫn Tự động Nén Ngữ cảnh (`/compact`) cho OpenCode v2 & Antigravity
 
-Tài liệu này hướng dẫn kiểm tra và thiết lập cơ chế tự động nén ngữ cảnh sau khi hoàn tất báo cáo trong **OpenCode v2** (bằng plugin `local.auto-compact`), đồng thời chuẩn hóa việc nén ngữ cảnh trên **Antigravity (`agy`)**.
+Tài liệu này hướng dẫn kiểm tra và thiết lập cơ chế tự động nén ngữ cảnh theo **ngưỡng token + cooldown** trong **OpenCode v2** (bằng plugin `local.auto-compact` v2), đồng thời chuẩn hóa việc nén ngữ cảnh trên **Antigravity (`agy`)**.
+
+> [!IMPORTANT]
+> **Vì sao không nén mù sau mọi lượt thành công?** Kiểm tra phiên thực tế (`754` message, `13` tin nhắn user, `claude-opus-5` `1M` context) cho thấy bản plugin cũ nén sau mọi `session.execution.succeeded` (kể cả `13K–26K` token), tạo `41/41` lần compaction (`~1.8M` input mới + `110K` output trên `glm-5.3-flash`, chỉ `4.8%` cache hit) và làm tỷ lệ mất cache của `claude-opus-5` tăng từ `15.4%` lên `64.9%` ngay sau compaction. Bản v2 dưới đây giảm mô phỏng từ `41` xuống `1` lần (`-97.6%`).
 
 ## 1. Kiểm tra Hiện trạng OpenCode v2
 
@@ -13,7 +16,7 @@ ls -la ~/.config/opencode/plugins/auto-compact.js
 opencode --standalone debug config | grep -A 5 '"compaction"'
 ```
 
-Nếu thiếu plugin hoặc chưa bật `compaction`, thực hiện các bước sau.
+Nếu thiếu plugin hoặc đang dùng bản cũ không có ngưỡng `compactThreshold` / `messagesSinceCompaction`, thực hiện các bước sau.
 
 ## 2. Bật `compaction` trong `~/.config/opencode/opencode.json`
 
@@ -31,9 +34,13 @@ Nếu thiếu plugin hoặc chưa bật `compaction`, thực hiện các bước
 }
 ```
 
-## 3. Tạo Plugin `~/.config/opencode/plugins/auto-compact.js`
+## 3. Tạo Plugin `~/.config/opencode/plugins/auto-compact.js` (v2 — Ngưỡng Token & Cooldown)
 
-Plugin lắng nghe `session.execution.succeeded` (đúng thư mục `context.location.directory`), bỏ qua subagent (`parentID`), phiên đã lưu trữ (`archived`), phiên lỗi (`outcome !== "succeeded"`), và dùng `lastCompactedAssistantIds` + kiểm tra tin nhắn cuối (bỏ qua `idle`, dừng nếu gặp `compaction`) để chống lặp vô hạn (giữ nguyên **0 dòng trắng**):
+Plugin lắng nghe `session.execution.succeeded` (đúng thư mục `context.location.directory`), bỏ qua subagent (`parentID`), phiên đã lưu trữ (`archived`), phiên lỗi (`outcome !== "succeeded"`), dừng nếu thiếu telemetry `tokens`, chỉ nén khi:
+- `input + cache.read + cache.write >= 120000` (model `1M` context) hoặc `>= 80000` (model `128K` context như `levuphong2909/deepseek-v4.1-flash-1214`, `thanhnhan9023/`), **và**
+- có tối thiểu `12` message không phải `idle` kể từ lần nén trước.
+
+Giữ nguyên **0 dòng trắng**:
 
 ```javascript
 import { Plugin } from "@opencode/plugin"
@@ -58,25 +65,39 @@ export default Plugin.define({
       if (!Array.isArray(contextMessages) || contextMessages.length === 0) {
         return
       }
-      let latestAssistantMessageId
+      let latestAssistantMessage
+      let messagesSinceCompaction = 0
       for (let messageIndex = contextMessages.length - 1; messageIndex >= 0; messageIndex -= 1) {
         const currentMessage = contextMessages[messageIndex]
         if (!currentMessage || currentMessage.type === "idle") {
           continue
         }
         if (currentMessage.type === "compaction") {
-          return
-        }
-        if (currentMessage.type === "assistant" && typeof currentMessage.id === "string") {
-          latestAssistantMessageId = currentMessage.id
+          if (!latestAssistantMessage) {
+            return
+          }
           break
         }
+        if (!latestAssistantMessage) {
+          if (currentMessage.type === "assistant" && typeof currentMessage.id === "string") {
+            latestAssistantMessage = currentMessage
+          } else {
+            return
+          }
+        }
+        messagesSinceCompaction += 1
+      }
+      if (!latestAssistantMessage || lastCompactedAssistantIds.get(sessionId) === latestAssistantMessage.id) {
         return
       }
-      if (!latestAssistantMessageId || lastCompactedAssistantIds.get(sessionId) === latestAssistantMessageId) {
+      const tokenUsage = latestAssistantMessage.tokens
+      const contextTokens = (Number(tokenUsage?.input) || 0) + (Number(tokenUsage?.cache?.read) || 0) + (Number(tokenUsage?.cache?.write) || 0)
+      const modelId = String(latestAssistantMessage.model?.id || sessionInfo.model?.id || "")
+      const compactThreshold = (modelId.includes("levuphong2909/deepseek-v4.1-flash-1214") || modelId.includes("thanhnhan9023/")) ? 80000 : 120000
+      if (contextTokens < compactThreshold || messagesSinceCompaction < 12) {
         return
       }
-      lastCompactedAssistantIds.set(sessionId, latestAssistantMessageId)
+      lastCompactedAssistantIds.set(sessionId, latestAssistantMessage.id)
       activeCompactionSessionIds.add(sessionId)
       try {
         await context.session.compact({ sessionID: sessionId, delivery: "queue" })
@@ -120,14 +141,27 @@ export default Plugin.define({
 })
 ```
 
-## 4. Kiểm chứng Thực tế (Chứng minh 1 lần nén, không lặp)
+## 4. Kiểm chứng Thực tế (Không nén phiên ngắn, chỉ nén khi vượt ngưỡng)
 
 ```bash
-opencode service start
+grep -c '^$' ~/.config/opencode/plugins/auto-compact.js
+opencode service restart
+```
+
+Lưu ý: chỉ chạy `opencode service restart` khi không có phiên TUI đang bận. Kiểm chứng logic plugin bằng `node --input-type=module`:
+- Phiên `13K` hoặc `55K` token (`20` message) trên `claude-opus-5` -> `compacted=0`.
+- Phiên `125K` token nhưng mới `5` message sau lần nén trước -> `compacted=0`.
+- Phiên `125K` token và `12` message sau lần nén trước trên `claude-opus-5` -> `compacted=1`.
+- Phiên `85K` token và `12` message trên `levuphong2909/deepseek-v4.1-flash-1214` hoặc `thanhnhan9023/` -> `compacted=1`.
+- Thiếu `tokens` hoặc message cuối đã là `compaction` -> `compacted=0`.
+
+Kiểm tra nhanh trên CLI (phiên ngắn **không** được sinh `compaction`):
+
+```bash
 timeout 40 opencode run --agent build --title "auto-compact-verify" "Reply with only OK. Do not call any tools."
 SID=$(opencode session list | grep "auto-compact-verify" | awk '{print $1}' | head -n 1)
-sleep 6
-opencode session export "$SID" | grep -E '"type":[[:space:]]*"compaction"|"status":[[:space:]]*"completed"'
+sleep 4
+! opencode session export "$SID" | grep -q '"type":[[:space:]]*"compaction"'
 opencode session delete "$SID"
 ```
 

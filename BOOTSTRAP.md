@@ -52,10 +52,12 @@ Theo `~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md`:
      - Planner (`orchestrator`, `plan`): `sypham98/claude-opus-5` -> `rouyea98/claude-opus-5-5` -> `sypham98/claude-opus-5-5` -> `anhyeu00m/claude-opus-5` -> `sypham98/claude-sonnet-5`.
      - Executor (`executor`, `build`, `general`, `explore`): `levuphong2909/deepseek-v4.1-flash-1214` -> `tdsang1999/deepseek-v4-1-flash-1017` -> `levuphong2909/deepseek-v4.1-flash-1017` -> `mainnewnol/gpt-6-luna` -> `levuphong2909/gpt-6-luna` -> `deepseek-v4.1-flash`.
      - Compaction & Nền (`compaction`, `summary`, `title`): `sypham98/glm-5.3-flash` -> `anhyeu00m/glm-5.3` -> `tranhieu13102003/claude-haiku-5-5`.
-2. Gửi thử `POST https://api.xah.io/v1/chat/completions` (`stream: true`, `max_tokens: 120`, kèm mảng `tools`) với ứng viên Planner, Executor và Compaction đang chọn để xác thực key, HTTP `200` và khả năng gọi công cụ qua SSE (không timeout, không rỗng `tool_calls`):
+     - Planner Uncensored (`orchestrator-uncensored`): `pandaka/deepseek-v4.1-flash-1017-uncensored` (phí cố định theo request, `ctx=1000000`).
+     - Executor Uncensored (`executor-uncensored`): `thanhnhan9023/deepseek-v4.1-flash-Uncensored` (phí cố định theo request, `ctx=0`, khác uploader với `pandaka`); tùy chọn output dài: `lucesenpai/deepseek-v4.1-flash-1214-uncensored`.
+2. Gửi thử `POST https://api.xah.io/v1/chat/completions` (`stream: true`, `max_tokens: 120`, kèm mảng `tools`) với ứng viên Planner, Executor, Compaction và cặp Uncensored để xác thực key, HTTP `200` và khả năng gọi công cụ qua SSE (không timeout, không rỗng `tool_calls`):
    - Nếu trả về `401`, báo lỗi key không hợp lệ và hỏi lại người dùng ở Bước 3.
    - Nếu một model ứng viên trả lỗi tạm thời hoặc không còn active, tự động chuyển sang model fallback kế tiếp trong danh sách đã trả về `200`.
-3. Áp giới hạn an toàn cho từng model đưa vào `opencode.json`: nếu `/v1/models` trả `context == 0`, đặt `limit.context = 128000`, `limit.output = 32768`; nếu `context == 1000000`, đặt `limit.context = 1000000`, `limit.output = 65536`. Không ghi trường `cost` bằng số VND.
+3. Áp giới hạn an toàn cho từng model đưa vào `opencode.json`: nếu `/v1/models` trả `context == 0`, đặt `limit.context = 128000`, `limit.output = 32768`; nếu `context == 1000000` (hoặc lớn hơn) và `max_output == 0`, đặt `limit.output = 32768`, ngược lại đặt tối đa `65536`. Không ghi trường `cost` bằng số VND.
 
 ## Bước 5: Cấu hình `~/.config/opencode/opencode.json` & Plugin Tự động `/compact`
 
@@ -65,13 +67,13 @@ Theo `~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md`:
    - `"policies"`: `[{ "action": "provider.use", "resource": "*", "effect": "deny" }, { "action": "provider.use", "resource": "ckey", "effect": "allow" }]` (dồn 100% OpenCode về `ckey`, chặn provider mặc định `opencode/*`)
    - `"compaction": { "auto": true, "background": true }`
    - `"model"` = `ckey/<executor>` đã kiểm chứng ở Bước 4
-   - `"agents"` đầy đủ từ `~/.config/ngdtin979-rule/ORCHESTRATOR.md` (`orchestrator`, `executor`, `plan`, `build`, `general`, `explore`, `compaction`, `summary`, `title`) với các model đã chọn ở Bước 4
-   - `"providers": { "ckey": ... }` từ `~/.config/ngdtin979-rule/OPENCODE_CONFIG.md` kèm `apiKey` thật (`package: "@opencode/ai/providers/openai-compatible"`, `baseURL: "https://api.xah.io/v1"`, `compatibility: { "reasoningField": "reasoning_content" }`), chỉ giữ đúng 3 model đã chọn và kiểm chứng ở Bước 4 trong `providers.ckey.models` (không thêm model thừa; danh sách fallback chỉ dùng khi một trong 3 tuyến gặp lỗi hoặc hết ưu đãi).
+   - `"agents"` đầy đủ từ `~/.config/ngdtin979-rule/ORCHESTRATOR.md` (`orchestrator`, `executor`, `orchestrator-uncensored`, `executor-uncensored`, `plan`, `build`, `general`, `explore`, `compaction`, `summary`, `title`) với các model đã chọn ở Bước 4
+   - `"providers": { "ckey": ... }` từ `~/.config/ngdtin979-rule/OPENCODE_CONFIG.md` kèm `apiKey` thật (`package: "@opencode/ai/providers/openai-compatible"`, `baseURL: "https://api.xah.io/v1"`, `compatibility: { "reasoningField": "reasoning_content" }`), chỉ giữ đúng 6 model đã chọn và kiểm chứng ở Bước 4 trong `providers.ckey.models` (3 chuẩn + 3 uncensored; không thêm model thừa).
 2. Đặt quyền bảo mật:
    ```bash
    chmod 600 ~/.config/opencode/opencode.json
    ```
-3. Tạo thư mục `~/.config/opencode/plugins` và ghi nguyên văn mã nguồn `~/.config/opencode/plugins/auto-compact.js` từ `~/.config/ngdtin979-rule/AUTO_COMPACT.md` (**0 dòng trắng**), kiểm tra `grep -c '^$' ~/.config/opencode/plugins/auto-compact.js` trả về `0`.
+3. Tạo thư mục `~/.config/opencode/plugins` và ghi nguyên văn mã nguồn `~/.config/opencode/plugins/auto-compact.js` (v2, ngưỡng `120K`/`80K` + cooldown `12` message) từ `~/.config/ngdtin979-rule/AUTO_COMPACT.md` (**0 dòng trắng**), kiểm tra `grep -c '^$' ~/.config/opencode/plugins/auto-compact.js` trả về `0`.
 
 ## Bước 6: Kiểm tra Cầu nối Termux & Chống Đơ PRoot (nếu chạy trên Android)
 
@@ -90,6 +92,7 @@ Nếu tồn tại `/data/data/com.termux/files/home`:
    ! opencode --standalone models | grep -qv '^ckey/'
    timeout 40 opencode --standalone run --archived --agent orchestrator "Reply with only OK. Do not call any tools or subagents."
    timeout 40 opencode --standalone run --archived --agent build "Reply with only OK. Do not call any tools."
+   timeout 90 opencode --standalone run --archived --agent orchestrator-uncensored "Use the subagent tool to invoke executor-uncensored with the prompt: Reply with only SUBAGENT_OK. Do not call any tools. After it returns, reply with only the exact text returned by executor-uncensored."
    ```
-2. Kiểm chứng `auto-compact` theo Bước 4 của `~/.config/ngdtin979-rule/AUTO_COMPACT.md` (`type == "compaction"` và `status == "completed"`, sau đó xóa phiên test bằng `opencode session delete`).
+2. Kiểm chứng `auto-compact` v2 theo Bước 4 của `~/.config/ngdtin979-rule/AUTO_COMPACT.md` (unit test ngưỡng `120K`/`80K` + cooldown `12` message + kiểm phiên ngắn không bị nén thừa; nhắc chạy `opencode service restart` nếu đang có daemon nền và không có TUI đang bận).
 3. Báo cáo ngắn gọn bằng văn bản thuần túy (không emoji, tuyệt đối không in lại API key): các tệp Antigravity + OpenCode + dự án đã thiết lập, cặp model CKEY Orchestrator đang hoạt động, kết quả kiểm chứng thực tế, và nhắc người dùng gõ `/compact` nếu ngữ cảnh Antigravity đã cao.

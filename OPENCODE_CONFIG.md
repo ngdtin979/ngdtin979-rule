@@ -16,8 +16,10 @@ Lưu ý tương thích **OpenCode v2**:
 - Trang web `ckey.vn/llm-api/setup` minh họa khóa cũ của OpenCode v1 (`provider`, `npm`, `options`, `agent`). Trên **OpenCode v2** (`https://opencode.ai/config.json`), sử dụng khóa chuẩn **`providers`**, **`agents`**, **`policies`**, **`package`: `"@opencode/ai/providers/openai-compatible"`**, **`settings`: `{ "baseURL": "https://api.xah.io/v1", "apiKey": "..." }`** và **`env`: `["CKEY_API_KEY"]`**.
 - Khóa cứng toàn bộ OpenCode chỉ dùng duy nhất provider **`ckey`** (tắt provider mặc định `opencode/*` và mọi provider khác) bằng khối **`policies`**: đặt `provider.use` với `"*" -> "deny"` trước `"ckey" -> "allow"`.
 - Thêm `"compatibility": { "reasoningField": "reasoning_content" }` để OpenCode v2 đọc đúng luồng suy luận của các model DeepSeek V4.1 Flash.
-- Khai báo tường minh đúng 3 model cốt lõi đã kiểm chứng thực tế (`sypham98/claude-opus-5`, `levuphong2909/deepseek-v4.1-flash-1214`, `sypham98/glm-5.3-flash`) thay vì `discovery` để lệnh `--standalone` có danh sách model tức thì, giữ cấu hình gọn và tránh chọn nhầm tuyến đắt hoặc lỗi từ hơn 680 model cộng đồng trên `/v1/models`.
-- `levuphong2909/deepseek-v4.1-flash-1214` trên `https://api.xah.io/v1/models` trả `context: 0`, nên bắt buộc gán giới hạn an toàn `context: 128000`, `output: 32768`; hai model `sypham98/claude-opus-5` và `sypham98/glm-5.3-flash` công bố `1000000`, nên đặt `context: 1000000`, `output: 65536`.
+- Khai báo tường minh **6 model đã kiểm chứng SSE + tools** (3 model chuẩn + 3 model chế độ uncensored) thay vì `discovery` để lệnh `--standalone` có danh sách model tức thì, giữ cấu hình gọn và tránh chọn nhầm tuyến đắt hoặc lỗi từ hơn 700 model cộng đồng trên `/v1/models`:
+  - **Nhóm chuẩn:** `sypham98/claude-opus-5`, `levuphong2909/deepseek-v4.1-flash-1214`, `sypham98/glm-5.3-flash`.
+  - **Nhóm uncensored:** `pandaka/deepseek-v4.1-flash-1017-uncensored` (phí cố định theo request, `ctx=1000000`, `max_output=0` -> đặt `output: 32768`), `thanhnhan9023/deepseek-v4.1-flash-Uncensored` (phí cố định theo request, `ctx=0` -> đặt `context: 128000`, `output: 32768`, khác uploader với `pandaka`, probe `1.87s`), và tùy chọn `lucesenpai/deepseek-v4.1-flash-1214-uncensored` (`ctx=1048576`, `output: 65536` cho tác vụ output dài; lưu ý model này tính token không có giảm giá `cache_read` nên không dùng mặc định cho `executor-uncensored`).
+- Mọi model trả `context: 0` trên `https://api.xah.io/v1/models` bắt buộc gán giới hạn an toàn `context: 128000`, `output: 32768`; model công bố `1000000` đặt `output: 32768` (khi `max_output: 0`) hoặc `65536`.
 - Không điền `cost` bằng đơn vị VND vào `opencode.json` để tránh OpenCode TUI hiển thị nhầm đơn vị USD (`$`).
 
 Mẫu cấu hình lõi trong `~/.config/opencode/opencode.json` (hợp nhất cùng khối `agents` trong `ORCHESTRATOR.md`):
@@ -61,6 +63,21 @@ Mẫu cấu hình lõi trong `~/.config/opencode/opencode.json` (hợp nhất c�
         "sypham98/glm-5.3-flash": {
           "name": "sypham98/glm-5.3-flash",
           "limit": { "context": 1000000, "output": 65536 },
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
+        },
+        "pandaka/deepseek-v4.1-flash-1017-uncensored": {
+          "name": "pandaka/deepseek-v4.1-flash-1017-uncensored",
+          "limit": { "context": 1000000, "output": 32768 },
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
+        },
+        "lucesenpai/deepseek-v4.1-flash-1214-uncensored": {
+          "name": "lucesenpai/deepseek-v4.1-flash-1214-uncensored",
+          "limit": { "context": 1048576, "output": 65536 },
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
+        },
+        "thanhnhan9023/deepseek-v4.1-flash-Uncensored": {
+          "name": "thanhnhan9023/deepseek-v4.1-flash-Uncensored",
+          "limit": { "context": 128000, "output": 32768 },
           "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
         }
       }
