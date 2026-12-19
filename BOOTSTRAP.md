@@ -49,10 +49,10 @@ Theo `~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md`:
    curl -fsSL -H "Authorization: Bearer <API_KEY>" https://api.xah.io/v1/models
    ```
    - Xác định nhóm model đang tồn tại theo thứ tự ưu tiên từ `ORCHESTRATOR.md`:
-     - Planner (`orchestrator`, `plan`): `sypham98/claude-opus-5` -> `sypham98/claude-opus-5-5` -> `anhyeu00m/claude-opus-5` -> `sypham98/claude-sonnet-5` -> `claude-opus-5`.
-     - Executor (`executor`, `build`, `general`, `explore`): `levuphong2909/deepseek-v4.1-flash-1017` -> `levuphong2909/gpt-6-luna` -> `levuphong2909/gemini-3.8-flash-high` -> `deepseek-v4.1-flash` -> `levuphong2909/deepseek-v4.1-flash-1214`.
-     - Compaction & Nền (`compaction`, `summary`, `title`): `sypham98/glm-5.3-flash` -> `tranhieu13102003/claude-haiku-5-5` -> `claude-haiku-5-5`.
-2. Gửi thử `POST https://api.xah.io/v1/chat/completions` (`max_tokens: 16`, kèm mảng `tools`) với ứng viên Planner, Executor và Compaction đang chọn để xác thực key, HTTP `200` và khả năng gọi công cụ (không timeout):
+     - Planner (`orchestrator`, `plan`): `sypham98/claude-opus-5` -> `rouyea98/claude-opus-5-5` -> `sypham98/claude-opus-5-5` -> `anhyeu00m/claude-opus-5` -> `sypham98/claude-sonnet-5`.
+     - Executor (`executor`, `build`, `general`, `explore`): `levuphong2909/deepseek-v4.1-flash-1214` -> `tdsang1999/deepseek-v4-1-flash-1017` -> `levuphong2909/deepseek-v4.1-flash-1017` -> `mainnewnol/gpt-6-luna` -> `levuphong2909/gpt-6-luna` -> `deepseek-v4.1-flash`.
+     - Compaction & Nền (`compaction`, `summary`, `title`): `sypham98/glm-5.3-flash` -> `anhyeu00m/glm-5.3` -> `tranhieu13102003/claude-haiku-5-5`.
+2. Gửi thử `POST https://api.xah.io/v1/chat/completions` (`stream: true`, `max_tokens: 120`, kèm mảng `tools`) với ứng viên Planner, Executor và Compaction đang chọn để xác thực key, HTTP `200` và khả năng gọi công cụ qua SSE (không timeout, không rỗng `tool_calls`):
    - Nếu trả về `401`, báo lỗi key không hợp lệ và hỏi lại người dùng ở Bước 3.
    - Nếu một model ứng viên trả lỗi tạm thời hoặc không còn active, tự động chuyển sang model fallback kế tiếp trong danh sách đã trả về `200`.
 3. Áp giới hạn an toàn cho từng model đưa vào `opencode.json`: nếu `/v1/models` trả `context == 0`, đặt `limit.context = 128000`, `limit.output = 32768`; nếu `context == 1000000`, đặt `limit.context = 1000000`, `limit.output = 65536`. Không ghi trường `cost` bằng số VND.
@@ -66,7 +66,7 @@ Theo `~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md`:
    - `"compaction": { "auto": true, "background": true }`
    - `"model"` = `ckey/<executor>` đã kiểm chứng ở Bước 4
    - `"agents"` đầy đủ từ `~/.config/ngdtin979-rule/ORCHESTRATOR.md` (`orchestrator`, `executor`, `plan`, `build`, `general`, `explore`, `compaction`, `summary`, `title`) với các model đã chọn ở Bước 4
-   - `"providers": { "ckey": ... }` từ `~/.config/ngdtin979-rule/OPENCODE_CONFIG.md` kèm `apiKey` thật (`package: "@opencode/ai/providers/openai-compatible"`, `baseURL: "https://api.xah.io/v1"`, `compatibility: { "reasoningField": "reasoning_content" }`)
+   - `"providers": { "ckey": ... }` từ `~/.config/ngdtin979-rule/OPENCODE_CONFIG.md` kèm `apiKey` thật (`package: "@opencode/ai/providers/openai-compatible"`, `baseURL: "https://api.xah.io/v1"`, `compatibility: { "reasoningField": "reasoning_content" }`), chỉ giữ đúng 3 model đã chọn và kiểm chứng ở Bước 4 trong `providers.ckey.models` (không thêm model thừa; danh sách fallback chỉ dùng khi một trong 3 tuyến gặp lỗi hoặc hết ưu đãi).
 2. Đặt quyền bảo mật:
    ```bash
    chmod 600 ~/.config/opencode/opencode.json

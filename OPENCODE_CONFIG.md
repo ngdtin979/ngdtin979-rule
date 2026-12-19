@@ -16,8 +16,8 @@ Lưu ý tương thích **OpenCode v2**:
 - Trang web `ckey.vn/llm-api/setup` minh họa khóa cũ của OpenCode v1 (`provider`, `npm`, `options`, `agent`). Trên **OpenCode v2** (`https://opencode.ai/config.json`), sử dụng khóa chuẩn **`providers`**, **`agents`**, **`policies`**, **`package`: `"@opencode/ai/providers/openai-compatible"`**, **`settings`: `{ "baseURL": "https://api.xah.io/v1", "apiKey": "..." }`** và **`env`: `["CKEY_API_KEY"]`**.
 - Khóa cứng toàn bộ OpenCode chỉ dùng duy nhất provider **`ckey`** (tắt provider mặc định `opencode/*` và mọi provider khác) bằng khối **`policies`**: đặt `provider.use` với `"*" -> "deny"` trước `"ckey" -> "allow"`.
 - Thêm `"compatibility": { "reasoningField": "reasoning_content" }` để OpenCode v2 đọc đúng luồng suy luận của các model DeepSeek V4.1 Flash.
-- Khai báo tường minh nhóm `models` đã kiểm chứng thực tế (`HTTP 200` + `tools`) thay vì `discovery` để lệnh `--standalone` có danh sách model tức thì, không kéo hơn 680 model cộng đồng từ `/v1/models` và tránh tuyến `404`/`503`/treo tool.
-- Một số model trên `https://api.xah.io/v1/models` trả `context: 0` hoặc `null` (ví dụ `levuphong2909/deepseek-v4.1-flash-1017`, `levuphong2909/gemini-3.8-flash-high`, `levuphong2909/gpt-6-luna`). Bắt buộc gán giới hạn an toàn tối thiểu `context: 128000`, `output: 32768`; với các model công bố `1000000` (như `sypham98/claude-opus-5`, `sypham98/claude-opus-5-5`, `sypham98/glm-5.3-flash`, `sypham98/gpt-6-astra`, `daongocson12022004/gemini-3.8-flash-high`, `sypham98/qwen4-max`), đặt `context: 1000000`, `output: 65536`.
+- Khai báo tường minh đúng 3 model cốt lõi đã kiểm chứng thực tế (`sypham98/claude-opus-5`, `levuphong2909/deepseek-v4.1-flash-1214`, `sypham98/glm-5.3-flash`) thay vì `discovery` để lệnh `--standalone` có danh sách model tức thì, giữ cấu hình gọn và tránh chọn nhầm tuyến đắt hoặc lỗi từ hơn 680 model cộng đồng trên `/v1/models`.
+- `levuphong2909/deepseek-v4.1-flash-1214` trên `https://api.xah.io/v1/models` trả `context: 0`, nên bắt buộc gán giới hạn an toàn `context: 128000`, `output: 32768`; hai model `sypham98/claude-opus-5` và `sypham98/glm-5.3-flash` công bố `1000000`, nên đặt `context: 1000000`, `output: 65536`.
 - Không điền `cost` bằng đơn vị VND vào `opencode.json` để tránh OpenCode TUI hiển thị nhầm đơn vị USD (`$`).
 
 Mẫu cấu hình lõi trong `~/.config/opencode/opencode.json` (hợp nhất cùng khối `agents` trong `ORCHESTRATOR.md`):
@@ -34,7 +34,7 @@ Mẫu cấu hình lõi trong `~/.config/opencode/opencode.json` (hợp nhất c�
     "auto": true,
     "background": true
   },
-  "model": "ckey/levuphong2909/deepseek-v4.1-flash-1017",
+  "model": "ckey/levuphong2909/deepseek-v4.1-flash-1214",
   "providers": {
     "ckey": {
       "name": "CKEY",
@@ -53,89 +53,14 @@ Mẫu cấu hình lõi trong `~/.config/opencode/opencode.json` (hợp nhất c�
           "limit": { "context": 1000000, "output": 65536 },
           "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"], "temperature": true }
         },
-        "sypham98/claude-opus-5-5": {
-          "name": "sypham98/claude-opus-5-5",
-          "limit": { "context": 1000000, "output": 65536 },
-          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"], "temperature": true }
-        },
-        "anhyeu00m/claude-opus-5": {
-          "name": "anhyeu00m/claude-opus-5",
-          "limit": { "context": 1000000, "output": 65536 },
-          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"], "temperature": true }
-        },
-        "sypham98/claude-sonnet-5": {
-          "name": "sypham98/claude-sonnet-5",
-          "limit": { "context": 1000000, "output": 65536 },
-          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"], "temperature": true }
-        },
-        "tranhieu13102003/claude-haiku-5-5": {
-          "name": "tranhieu13102003/claude-haiku-5-5",
-          "limit": { "context": 1000000, "output": 65536 },
-          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"], "temperature": true }
-        },
-        "levuphong2909/deepseek-v4.1-flash-1017": {
-          "name": "levuphong2909/deepseek-v4.1-flash-1017",
+        "levuphong2909/deepseek-v4.1-flash-1214": {
+          "name": "levuphong2909/deepseek-v4.1-flash-1214",
           "limit": { "context": 128000, "output": 32768 },
-          "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
-        },
-        "sypham98/deepseek-v4-pro": {
-          "name": "sypham98/deepseek-v4-pro",
-          "limit": { "context": 1000000, "output": 65536 },
           "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
         },
         "sypham98/glm-5.3-flash": {
           "name": "sypham98/glm-5.3-flash",
           "limit": { "context": 1000000, "output": 65536 },
-          "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
-        },
-        "sypham98/glm-5.3": {
-          "name": "sypham98/glm-5.3",
-          "limit": { "context": 1000000, "output": 65536 },
-          "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
-        },
-        "levuphong2909/gemini-3.8-flash-high": {
-          "name": "levuphong2909/gemini-3.8-flash-high",
-          "limit": { "context": 128000, "output": 32768 },
-          "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
-        },
-        "daongocson12022004/gemini-3.8-flash-high": {
-          "name": "daongocson12022004/gemini-3.8-flash-high",
-          "limit": { "context": 1000000, "output": 65536 },
-          "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
-        },
-        "sypham98/gpt-6-astra": {
-          "name": "sypham98/gpt-6-astra",
-          "limit": { "context": 1000000, "output": 65536 },
-          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"], "temperature": true }
-        },
-        "levuphong2909/gpt-6-luna": {
-          "name": "levuphong2909/gpt-6-luna",
-          "limit": { "context": 128000, "output": 32768 },
-          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"], "temperature": true }
-        },
-        "sypham98/qwen4-max": {
-          "name": "sypham98/qwen4-max",
-          "limit": { "context": 1000000, "output": 65536 },
-          "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
-        },
-        "sypham98/kimi-k3": {
-          "name": "sypham98/kimi-k3",
-          "limit": { "context": 1000000, "output": 65536 },
-          "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
-        },
-        "claude-opus-5": {
-          "name": "claude-opus-5",
-          "limit": { "context": 200000, "output": 32768 },
-          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"], "temperature": true }
-        },
-        "claude-sonnet-4.6": {
-          "name": "claude-sonnet-4.6",
-          "limit": { "context": 1000000, "output": 65536 },
-          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"], "temperature": true }
-        },
-        "deepseek-v4.1-flash": {
-          "name": "deepseek-v4.1-flash",
-          "limit": { "context": 128000, "output": 32768 },
           "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "temperature": true }
         }
       }
