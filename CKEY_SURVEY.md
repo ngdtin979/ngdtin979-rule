@@ -1,6 +1,6 @@
 # Bao cao Khao sat CKEY & Danh sach Uu dai Live
 
-Cap nhat luc: `2026-12-20 07:13:49 UTC` | Tong model tren `/v1/models`: `697` | Model dang giam gia hop le: `30`
+Cap nhat luc: `2026-12-20 07:25:51 UTC` | Tong model tren `/v1/models`: `696` | Model dang giam gia hop le: `30`
 
 ## 1. Kien truc Ket noi `agy` <-> CKEY
 
@@ -20,7 +20,7 @@ Cap nhat luc: `2026-12-20 07:13:49 UTC` | Tong model tren `/v1/models`: `697` | 
 | `sypham98/claude-opus-5` | -30% | 605.1d / 1133d per 1M | 211.1d / 1M | 100.0% / 99.8% | 6287ms / 28044ms | 1d 2h |
 | `rouyea98/claude-opus-5-5` | -30% | 982.8d / 1638d per 1M | 391.3d / 1M | 99.0% / 100.0% | 10831ms / 60977ms | 1d 3h |
 | `sypham98/claude-fable-5-2` | -30% | 1774d / 3094d per 1M | 384.9d / 1M | 99.4% / 99.5% | 10999ms / 109881ms | 1d 2h |
-| `dungcsnd113/deepseek-v4.1-flash-1214` | -90% | 2.60d / req | - | 99.7% / 99.9% | 8774ms / 52401ms | 10h 16m |
+| `dungcsnd113/deepseek-v4.1-flash-1214` | -90% | 2.60d / req | - | 99.7% / 99.9% | 8774ms / 52401ms | 10h 4m |
 | `doanlethanh1812/deepseek-v4.1-flash-1017` | -60% | 936.0d / 3744d per 1M | 18.7d / 1M | 100.0% / - | 9864ms / 22614ms | 1d 22h |
 | `aovyan73/deepseek-v4.1-flash-1214` | -30% | 91.0d / 91.0d per 1M | 182.0d / 1M | 100.0% / 100.0% | 13575ms / 50412ms | 2d 16h |
 | `levuphong2909/gpt-6-luna` | -50% | 130.0d / 325.0d per 1M | 214.2d / 1M | 99.7% / 99.9% | 8625ms / 41643ms | 10d 11h |
@@ -29,7 +29,7 @@ Cap nhat luc: `2026-12-20 07:13:49 UTC` | Tong model tren `/v1/models`: `697` | 
 | `rouyea98/gpt-6-astra` | -30% | 655.2d / 1410d per 1M | 263.9d / 1M | 100.0% / - | 2130ms / 2130ms | 1d 3h |
 | `sypham98/glm-5.3-flash` | 0% | 117.0d / 351.0d per 1M | 37.7d / 1M | - / - | 25481ms / 55014ms | - |
 | `levuphong2909/deepseek-v4.1-flash-1017` | -30% | 11.8d / req | - | 99.8% / 99.9% | 6605ms / 38658ms | 10d 10h |
-| `aovyan73/glm-5.3-flash` | -30% | 91.0d / 91.0d per 1M | 182.0d / 1M | 99.4% / 99.4% | 4787ms / 42778ms | 2d 16h |
+| `aovyan73/glm-5.3-flash` | -30% | 91.0d / 91.0d per 1M | 182.0d / 1M | 99.1% / 99.1% | 4787ms / 42778ms | 2d 16h |
 | `sypham98/gpt-6-sol` | -20% | 728.0d / 2496d per 1M | 208.0d / 1M | 100.0% / 100.0% | 1998ms / 804098ms | 1d 2h |
 
 ## 3. Top Bang xep hang 24h (`ckey.vn/leaderboard`)
@@ -38,28 +38,28 @@ Cap nhat luc: `2026-12-20 07:13:49 UTC` | Tong model tren `/v1/models`: `697` | 
 
 | Hang | Model | Requests | Total Tokens | Success |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | `dungcsnd113/deepseek-v4.1-flash-1214` | 11922 | 1901368468 | 99.9% |
-| 2 | `deepseek-v4.1-flash-1214` | 18888 | 1661563982 | 99.9% |
+| 1 | `dungcsnd113/deepseek-v4.1-flash-1214` | 11966 | 1907432449 | 99.9% |
+| 2 | `deepseek-v4.1-flash-1214` | 19142 | 1683006488 | 99.9% |
 | 3 | `thanhnhan9023/qwen3.8-flash` | 2062 | 1631118816 | 100% |
-| 4 | `thanhnhan9023/deepseek-v4-pro` | 4349 | 1426734718 | 100% |
-| 5 | `pandaka/deepseek-v4.1-flash-1017` | 15034 | 1273561743 | 99.8% |
-| 6 | `levuphong2909/deepseek-v4.1-flash-1017` | 12001 | 1020863627 | 99.9% |
-| 7 | `deepseek-v4.1-flash` | 14850 | 920070739 | 100% |
-| 8 | `sypham98/deepseek-v4-pro` | 8101 | 593002811 | 99.9% |
-| 9 | `dungcsnd113/subq-savant-1.4` | 4597 | 480144670 | 99.9% |
-| 10 | `dungcsnd113/qoder-efficient` | 4269 | 405654354 | 94.4% |
+| 4 | `thanhnhan9023/deepseek-v4-pro` | 4384 | 1428594495 | 100% |
+| 5 | `pandaka/deepseek-v4.1-flash-1017` | 15113 | 1283423471 | 99.8% |
+| 6 | `levuphong2909/deepseek-v4.1-flash-1017` | 12095 | 1029155635 | 99.9% |
+| 7 | `deepseek-v4.1-flash` | 15552 | 927325866 | 100% |
+| 8 | `sypham98/deepseek-v4-pro` | 8232 | 593427634 | 99.9% |
+| 9 | `dungcsnd113/subq-savant-1.4` | 4598 | 480144819 | 99.9% |
+| 10 | `dungcsnd113/qoder-efficient` | 4285 | 408309817 | 94.4% |
 
 ### Top Providers
 
 | Hang | Provider | Active Models | Requests | Success |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | `thanhnhan9023` | 64 | 18944 | 99.2% |
-| 2 | `dungcsnd113` | 28 | 23575 | 97% |
-| 3 | `CKEY` | 17 | 41202 | 96.7% |
-| 4 | `sypham98` | 34 | 20752 | 99.8% |
-| 5 | `pandaka` | 2 | 17285 | 99.7% |
-| 6 | `levuphong2909` | 9 | 15988 | 98.4% |
-| 7 | `anhyeu00m` | 20 | 10149 | 99.9% |
-| 8 | `huutantv1` | 3 | 7228 | 99.9% |
-| 9 | `lucesenpai` | 4 | 1809 | 98.4% |
-| 10 | `chuitv1907` | 16 | 2298 | 97.7% |
+| 1 | `thanhnhan9023` | 64 | 19027 | 99.1% |
+| 2 | `dungcsnd113` | 29 | 24063 | 96.6% |
+| 3 | `CKEY` | 17 | 42224 | 96.7% |
+| 4 | `sypham98` | 34 | 20944 | 99.8% |
+| 5 | `pandaka` | 2 | 17364 | 99.7% |
+| 6 | `levuphong2909` | 9 | 16091 | 98.4% |
+| 7 | `anhyeu00m` | 20 | 10167 | 99.9% |
+| 8 | `huutantv1` | 3 | 7248 | 99.9% |
+| 9 | `lucesenpai` | 4 | 1845 | 98.4% |
+| 10 | `chuitv1907` | 16 | 2300 | 97.7% |

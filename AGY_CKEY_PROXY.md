@@ -36,7 +36,7 @@ AGY_CKEY_PROXY_PORT="18789"
 
 - `/root/.local/share/agy-ckey-proxy/ckey_deals_filler.py`: Tu dong quet `https://api.xah.io/v1/models`, `https://ckey.vn/ajax/llm-api-public-catalog`, `https://ckey.vn/ajax/llm-api-public-leaderboard`, `https://ckey.vn/ajax/provider-capacity`, loc bo model khong ho tro `gemini`/tool calling hoac chua tu khoa `uncensored`/`-jb`, cham diem uu dai + do on dinh + gia, dien toi da 14 model vao `/root/.config/agy-ckey-proxy/settings.json` va xuat bao cao Markdown.
 - `/root/.local/share/agy-ckey-proxy/agy_ckey_proxy.py`: Proxy chuan hoa HTTP/1.1 chunked SSE chay tren `127.0.0.1:18789`.
-- `/root/.local/bin/agy-ckey`: Wrapper trong PRoot tu dong lam moi uu dai (moi 30 phut), bat/tat proxy noi bo va chay `agy --no-server --settings /root/.config/agy-ckey-proxy/settings.json`.
+- `/root/.local/bin/agy-ckey`: Wrapper trong PRoot khoi dong `/model` tuc thi (lam moi uu dai ngam khi `settings.json` da ton tai), mac dinh them `--dangerously-skip-permissions`, ho tro lenh `run`, va tu dong bat/tat proxy noi bo.
 - `/data/data/com.termux/files/home/bin/agy-ckey`: Cau noi Termux -> Ubuntu PRoot.
 - `/sdcard/ngdtin979-rule/agy_ckey_ctl.sh`: Script dieu khien dung chung cho ca Termux goc lan Ubuntu PRoot (chay qua `sh /sdcard/ngdtin979-rule/agy_ckey_ctl.sh ...`).
 
@@ -47,11 +47,18 @@ agy-ckey sync
 agy-ckey models
 agy-ckey
 agy-ckey -p "Kiem tra trang thai repo"
+sh /sdcard/ngdtin979-rule/agy_ckey_ctl.sh run
 sh /sdcard/ngdtin979-rule/agy_ckey_ctl.sh status
 ```
 
+## 5. So sanh Che do Proxy vs Zero-Proxy (`TOOL_FORMATTER_TYPE_XML`)
+
+- **Proxy chuan hoa (`TOOL_FORMATTER_TYPE_NONE`, khuyen dung):** Mac dinh `agentMode: "accept-edits"`, `toolPermission: "always-proceed"`, `allowNonWorkspaceAccess: true`, `artifactReviewPolicy: "always-proceed"`, goi tool JSON native nhanh va on dinh, co `/stats` do chi phi VND va tu dong cap nhat uu dai ngam.
+- **Zero-Proxy (`TOOL_FORMATTER_TYPE_XML`):** Co the tro thang `GOOGLE_GEMINI_BASE_URL="https://api.xah.io"` va `GEMINI_API_KEY=<CKEY_KEY>` khong can `agy_ckey_proxy.py`, nhung mat tu dong cap nhat uu dai live (danh sach `customModelsConfig` tinh), mat `/stats`, va cham/de timeout hon khi goi nhieu tool lien tiep.
+
 Kiem chung da dat thuc te:
 - `agy-ckey sync` dien 14 model uu dai (mac dinh `CKEY sypham98/claude-opus-5 [-30% | 605.1d/1M]`).
+- `sh /sdcard/ngdtin979-rule/agy_ckey_ctl.sh run ...` tu dong bo qua hoi quyen (`AUTO_SKIP_OK_303`, `EXIT 0`).
 - `sypham98/claude-opus-5` goi `read_file` thanh cong (`EXIT 0`).
 - `dungcsnd113/deepseek-v4.1-flash-1214` goi `write_file` + `run_command` thanh cong (`EXIT 0`, prompt caching hoat dong).
 - `/root/.gemini/antigravity-cli/settings.json` giu nguyen dang nhap Google Account goc.
