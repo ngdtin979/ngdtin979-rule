@@ -35,9 +35,5 @@ Lấy CKEY API key tại `https://ckey.vn/llm-api/setup`.
 | `ANTIGRAVITY_SETUP.md` | Hướng dẫn tối ưu Root Rules (`~/.gemini/`), `settings.json` và Termux chống đơ IME |
 | `AGY_CKEY_PROXY.md` | Hướng dẫn thiết lập proxy CKEY trực tiếp cho Antigravity CLI (`agy-ckey`) và tự động điền ưu đãi |
 | `CKEY_SURVEY.md` | Báo cáo khảo sát CKEY live, bảng ưu đãi và bảng xếp hạng model/provider |
-| `AUTO_COMPACT.md` | Hướng dẫn quản lý `/compact` trên Antigravity và plugin `local.auto-compact` (tùy chọn OpenCode) |
 | `MEMORY_TEMPLATE.md` | Mẫu chuẩn 6 mục cho tệp `./MEMORY.md` ở thư mục gốc dự án |
-| `PROJECT_AGENTS_BRIDGE.md` | (Tùy chọn) Mẫu `./AGENTS.md` chỉ dùng khi dự án cần ghi đè riêng ngoài Root Rules |
-| `OPENCODE_CONFIG.md` | (Tùy chọn tham khảo) Hướng dẫn cấu hình `opencode.json` cho OpenCode v2 |
-| `ORCHESTRATOR.md` | (Tùy chọn tham khảo) Hướng dẫn cấu hình `orchestrator` + `executor` cho OpenCode v2 |
 | `scripts/` | Mã nguồn chuẩn di động (`ckey_deals_filler.py`, `agy_ckey_proxy.py`, `agy-ckey`, `agy_ckey_ctl.sh`) |

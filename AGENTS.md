@@ -1,6 +1,6 @@
-# Global Engineering Governance & Universal Standards (Antigravity + OpenCode)
+# Global Engineering Governance & Universal Standards (Antigravity)
 
-Bộ quy tắc toàn cục chuẩn hóa dùng chung cho **Antigravity (`~/.gemini/AGENTS.md`)** và **OpenCode v2 (`~/.config/opencode/AGENTS.md`)**. Trọng tâm: an toàn hệ thống, tính đúng đắn có bằng chứng thực tế, Phản tư bậc 3 đồng thời, đa tác nhân (`orchestrator`/`executor`/`explore`/`compaction`), tối ưu ngữ cảnh `/compact` và tri thức dự án qua `./MEMORY.md`.
+Bộ quy tắc toàn cục chuẩn hóa cho **Antigravity (`~/.gemini/AGENTS.md`)**. Trọng tâm: an toàn hệ thống, tính đúng đắn có bằng chứng thực tế, Phản tư bậc 3 đồng thời, đa tác nhân (`Orchestrator`, `invoke_subagent`), tối ưu ngữ cảnh `/compact` và tri thức dự án qua `./MEMORY.md`.
 
 ## 0. Thứ tự Ưu tiên Quy tắc & Cơ chế Ngoại lệ
 
@@ -43,7 +43,7 @@ Không chờ làm xong hay gặp lỗi mới phản tư hồi cứu. Cả 3 bậ
 
 ## 3. Giao thức Bộ nhớ Dự án (`MEMORY.md`) — Tối ưu Thông tin & Ngữ cảnh
 
-- **Tách biệt Quy tắc và Tri thức Dự án:** Giữ `~/.gemini/AGENTS.md` và `~/.config/opencode/AGENTS.md` trung lập, tái sử dụng cho mọi dự án (`<= 24.000` byte để không vượt ngưỡng per-file của Antigravity). Toàn bộ tri thức đặc thù của dự án hiện tại (kiến trúc, tệp lõi, lệnh build/test/deploy, hợp đồng kỹ thuật, quyết định, bẫy đã gặp) lưu cô đọng tại `./MEMORY.md` theo mẫu trong `MEMORY_TEMPLATE.md`.
+- **Tách biệt Quy tắc và Tri thức Dự án:** Giữ `~/.gemini/AGENTS.md` trung lập, tái sử dụng cho mọi dự án (`<= 24.000` byte để không vượt ngưỡng per-file của Antigravity). Toàn bộ tri thức đặc thù của dự án hiện tại (kiến trúc, tệp lõi, lệnh build/test/deploy, hợp đồng kỹ thuật, quyết định, bẫy đã gặp) lưu cô đọng tại `./MEMORY.md` theo mẫu trong `MEMORY_TEMPLATE.md`.
 - **Vòng đời bắt buộc:**
   - *Đầu phiên (`KHẢO SÁT`):* Nếu gốc dự án có `MEMORY.md`, đọc `MEMORY.md` đầu tiên để nắm khung dự án trước khi quét diện rộng. Nếu dự án chưa có `MEMORY.md` và có phạm vi từ 2 tệp trở lên hoặc phát triển lặp lại, chủ động đề xuất/khởi tạo `MEMORY.md` chuẩn hóa sau khi khảo sát thực tế.
   - *Trong và cuối phiên (`ĐỐI SOÁT`):* Cập nhật **tại chỗ (in-place)** khi thay đổi kiến trúc, tệp lõi, lệnh build/test/deploy, hợp đồng kỹ thuật hoặc phát hiện nguyên nhân gốc/bẫy mới; thay thế thông tin lỗi thời thay vì nối thành nhật ký theo ngày.
@@ -115,15 +115,15 @@ Cấm nhãn sinh tự động, chú thích văn phong trợ lý ảo, thẻ ẩn
 - **Kỷ luật `/sdcard` (`noexec`, không symlink):** Mọi script đặt trên `/storage/emulated/0` chạy qua `bash <file>` hoặc `sh <file>`; đẩy tệp thực thi nhị phân vào `/data/local/tmp` hoặc vùng native phù hợp.
 - **`logcat` & xác minh thực tế:** Mọi lệnh đọc log bắt buộc gắn giới hạn (`logcat -d -t <N>`, `logcat -d --pid=<pid>`) hoặc timeout rõ ràng, lọc trực tiếp `AndroidRuntime|FATAL|CRASH|SIGSEGV`; không che giấu lệnh bị OEM/ROM từ chối (`uid=2000(shell)`), luôn đọc lại trạng thái thực tế sau khi áp dụng.
 
-## 7. Kỷ luật Công cụ, Đa tác nhân (Antigravity + OpenCode) & Tự động Thiết lập
+## 7. Kỷ luật Công cụ, Đa tác nhân (Antigravity) & Tự động Thiết lập
 
-- **Cấm sửa tệp bằng script ad-hoc:** Mọi chỉnh sửa mã nguồn và cấu hình bắt buộc dùng công cụ chuẩn của phiên (`edit_file`/`write_file` trên Antigravity, hoặc `edit`/`write` trên OpenCode). Cấm `python -c`, `python3 -c`, `perl -i`, `sed -i`, `awk -i`, `node -e` hay script tạm sửa tệp văn bản (ngoại lệ duy nhất: bước sinh tệp chính thức trong build pipeline như `xxd` hoặc xử lý tệp nhị phân thuần túy).
+- **Cấm sửa tệp bằng script ad-hoc:** Mọi chỉnh sửa mã nguồn và cấu hình bắt buộc dùng công cụ chuẩn của phiên (`edit_file`/`write_file` trên Antigravity). Cấm `python -c`, `python3 -c`, `perl -i`, `sed -i`, `awk -i`, `node -e` hay script tạm sửa tệp văn bản (ngoại lệ duy nhất: bước sinh tệp chính thức trong build pipeline như `xxd` hoặc xử lý tệp nhị phân thuần túy).
 - **Kiến trúc Đa tác nhân & Phối hợp:**
   - Không gọi subagent cho tác vụ chỉ cần 1–3 thao tác đọc/kiểm tra trực tiếp.
-  - Trên **Antigravity (`agy`)**: tận dụng Root Rules tại `~/.gemini/AGENTS.md` + `~/.gemini/config/rules/`, Orchestrator gốc (`planner` + `executor`), `invoke_subagent` (`research` cho khảo sát rộng, `self` cho nhánh độc lập) và `agy-ckey` (proxy CKEY trực tiếp + tự động điền ưu đãi). OpenCode v2 chỉ là tùy chọn tham khảo khi có nhu cầu riêng.
+  - Trên **Antigravity (`agy`)**: tận dụng Root Rules tại `~/.gemini/AGENTS.md` + `~/.gemini/config/rules/`, Orchestrator gốc (`planner` + `executor`), `invoke_subagent` (`research` cho khảo sát rộng, `self` cho nhánh độc lập) và `agy-ckey` (proxy CKEY trực tiếp + tự động điền ưu đãi).
   - Luôn loại trừ thư mục nặng/hệ thống (`.build-runtime`, `.cache`, `builtin`, `Android/obb`, tệp nhị phân).
 - **Tự kiểm tra & Khởi tạo nếu chưa có (Bootstrap):** Khi người dùng gửi link `https://github.com/ngdtin979/ngdtin979-rule` hoặc khi môi trường thiếu `~/.gemini/AGENTS.md` hay `~/.local/bin/agy-ckey`, chủ động đọc `~/.config/ngdtin979-rule/BOOTSTRAP.md` (hoặc `~/.gemini/config/rules/`) để cài đặt thẳng Root Rules và `agy-ckey` (hỏi người dùng nhập CKEY API key nếu chưa có), rồi kiểm chứng thực tế.
-- **Nén Ngữ cảnh (`/compact`):** Cập nhật `MEMORY.md` tại chỗ trước khi kết thúc lượt. OpenCode tự nén qua plugin `local.auto-compact` khi phát `session.execution.succeeded`; trên Antigravity, theo dõi chỉ báo `ctx %` và nhắc/chạy `/compact` sau các đợt báo cáo lớn.
+- **Nén Ngữ cảnh (`/compact`):** Cập nhật `MEMORY.md` tại chỗ trước khi kết thúc lượt; theo dõi chỉ báo `ctx %` và chủ động chạy `/compact` sau các đợt báo cáo lớn.
 
 ## 8. Ranh giới Đỏ An toàn, Khả năng Hoàn tác & Vệ sinh Bí mật
 
@@ -142,4 +142,4 @@ Cấm nhãn sinh tự động, chú thích văn phong trợ lý ảo, thẻ ẩn
 5. Không chạm ranh giới đỏ, không để lại tệp tạm thừa trong dự án.
 6. Cập nhật `MEMORY.md` tại chỗ (`<= 6.000` byte) nếu thay đổi kiến trúc, tệp lõi, lệnh hoặc bất biến.
 7. Báo cáo ngắn gọn, trung thực, nêu rõ phạm vi đã kiểm chứng và liên kết đường dẫn tệp.
-8. Nén ngữ cảnh sau báo cáo: OpenCode tự nén qua plugin `local.auto-compact`; trên Antigravity chủ động `/compact` khi ngữ cảnh cao.
+8. Nén ngữ cảnh sau báo cáo: chủ động chạy `/compact` khi chỉ báo `ctx %` cao.

@@ -19,8 +19,8 @@ fi
    ```bash
    mkdir -p ~/.gemini/config/rules
    cp ~/.config/ngdtin979-rule/AGENTS.md ~/.gemini/AGENTS.md
-   cp ~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md ~/.config/ngdtin979-rule/AGY_CKEY_PROXY.md ~/.config/ngdtin979-rule/MEMORY_TEMPLATE.md ~/.config/ngdtin979-rule/AUTO_COMPACT.md ~/.gemini/config/rules/
-   rm -f ~/.gemini/GEMINI.md ~/.gemini/config/GEMINI.md ~/.gemini/config/rules/OPENCODE_CONFIG.md ~/.gemini/config/rules/ORCHESTRATOR.md
+   cp ~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md ~/.config/ngdtin979-rule/AGY_CKEY_PROXY.md ~/.config/ngdtin979-rule/MEMORY_TEMPLATE.md ~/.gemini/config/rules/
+   rm -f ~/.gemini/GEMINI.md ~/.gemini/config/GEMINI.md
    wc -c ~/.gemini/AGENTS.md
    ```
    - Kiểm tra `wc -c ~/.gemini/AGENTS.md` phải `<= 24000` byte.
@@ -30,7 +30,7 @@ fi
 ## Bước 3: Xác định CKEY API Key (`https://ckey.vn/llm-api/setup`)
 
 1. **Ưu tiên 1 — Key đi kèm ngay trong prompt của người dùng:** Nếu tin nhắn của người dùng kèm chuỗi `sk-...`, dùng ngay key đó và đi tiếp sang Bước 4, **KHÔNG hỏi lại**.
-2. **Ưu tiên 2 — Key đã có sẵn trên máy:** Kiểm tra theo thứ tự: `~/.config/agy-ckey-proxy/env` (`CKEY_API_KEY`), biến môi trường `$CKEY_API_KEY`, hoặc `~/.config/opencode/opencode.json` (`providers.ckey.settings.apiKey`). Nếu có key hợp lệ (không rỗng, không phải `sk-YOUR_CKEY_API_KEY`), tái sử dụng luôn và đi tiếp sang Bước 4.
+2. **Ưu tiên 2 — Key đã có sẵn trên máy:** Kiểm tra theo thứ tự: `~/.config/agy-ckey-proxy/env` (`CKEY_API_KEY`) hoặc biến môi trường `$CKEY_API_KEY`. Nếu có key hợp lệ (không rỗng, không phải `sk-YOUR_CKEY_API_KEY`), tái sử dụng luôn và đi tiếp sang Bước 4.
 3. **Ưu tiên 3 — Chưa có key ở cả hai nơi:** Dừng lại và hỏi người dùng đúng 1 câu ngắn gọn, rõ ràng: mời nhập CKEY API key (`sk-...`, lấy tại `https://ckey.vn/llm-api/setup`) để cấu hình `agy-ckey`, hoặc trả lời `skip` nếu chỉ muốn cài Root Rules cho `agy` mà chưa dùng CKEY.
 4. Khi đã có key, lưu duy nhất vào `~/.config/agy-ckey-proxy/env` với quyền `chmod 700 ~/.config/agy-ckey-proxy && chmod 600 ~/.config/agy-ckey-proxy/env` (0 dòng trắng):
    ```bash

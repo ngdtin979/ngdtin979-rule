@@ -4,7 +4,7 @@ description: "Huong dan thiet lap proxy CKEY truc tiep cho Antigravity CLI (agy-
 ---
 # Antigravity CLI (`agy-ckey`) + Proxy CKEY & Tu dong Dien Uu dai
 
-Tai lieu nay huong dan thiet lap **Antigravity CLI (`agy`)** ket noi truc tiep voi **CKEY (`https://api.xah.io`)** thong qua proxy chuan hoa noi bo (`127.0.0.1:18789`) va bo tu dong dien uu dai `ckey_deals_filler.py`, ma khong can chay qua OpenCode va van giu nguyen cau hinh tai khoan Google goc tai `~/.gemini/antigravity-cli/settings.json`.
+Tai lieu nay huong dan thiet lap **Antigravity CLI (`agy`)** ket noi truc tiep voi **CKEY (`https://api.xah.io`)** thong qua proxy chuan hoa noi bo (`127.0.0.1:18789`) va bo tu dong dien uu dai `ckey_deals_filler.py`, giu nguyen cau hinh tai khoan Google goc tai `~/.gemini/antigravity-cli/settings.json`.
 
 ## 1. Nguyen ly Hoat dong & Ly do Can Proxy Noi bo
 
