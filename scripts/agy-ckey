@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+set -euo pipefail
+CONFIG_DIR="${HOME}/.config/agy-ckey-proxy"
+SHARE_DIR="${HOME}/.local/share/agy-ckey-proxy"
+ENV_FILE="${CONFIG_DIR}/env"
+SETTINGS_FILE="${CONFIG_DIR}/settings.json"
+PID_FILE="${CONFIG_DIR}/proxy.pid"
+LOG_FILE="${CONFIG_DIR}/proxy.log"
+FILLER_SCRIPT="${SHARE_DIR}/ckey_deals_filler.py"
+PROXY_SCRIPT="${SHARE_DIR}/agy_ckey_proxy.py"
+if [ -z "${AGY_BIN:-}" ]; then
+  AGY_BIN=$(command -v agy 2>/dev/null || true)
+fi
+if [ -z "${AGY_BIN:-}" ] && [ -x "${HOME}/.local/bin/agy" ]; then
+  AGY_BIN="${HOME}/.local/bin/agy"
+fi
+if [ -z "${AGY_BIN:-}" ]; then
+  echo "ERROR: agy binary not found in PATH or ${HOME}/.local/bin/agy" >&2
+  exit 1
+fi
+if [ -d "/sdcard/ngdtin979-rule" ]; then
+  REPORT_FILE="/sdcard/ngdtin979-rule/CKEY_SURVEY.md"
+else
+  REPORT_FILE="${CONFIG_DIR}/CKEY_SURVEY.md"
+fi
+if [ -f "${ENV_FILE}" ]; then
+  set -a
+  . "${ENV_FILE}"
+  set +a
+fi
+PROXY_HOST="${AGY_CKEY_PROXY_HOST:-127.0.0.1}"
+PROXY_PORT="${AGY_CKEY_PROXY_PORT:-18789}"
+PROXY_URL="http://${PROXY_HOST}:${PROXY_PORT}"
+is_proxy_healthy() {
+  curl -fsS --max-time 2 "${PROXY_URL}/health" >/dev/null 2>&1
+}
+start_proxy() {
+  mkdir -p "${CONFIG_DIR}"
+  if is_proxy_healthy; then
+    return 0
+  fi
+  nohup python3 "${PROXY_SCRIPT}" >"${LOG_FILE}" 2>&1 </dev/null &
+  local pid=$!
+  echo "${pid}" >"${PID_FILE}"
+  local attempt=0
+  while [ "${attempt}" -lt 25 ]; do
+    if is_proxy_healthy; then
+      return 0
+    fi
+    sleep 0.2
+    attempt=$((attempt + 1))
+  done
+  echo "ERROR: agy-ckey proxy failed to become healthy on ${PROXY_URL}" >&2
+  return 1
+}
+stop_proxy() {
+  if [ -f "${PID_FILE}" ]; then
+    local pid
+    pid=$(cat "${PID_FILE}" 2>/dev/null || true)
+    if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
+      kill "${pid}" 2>/dev/null || true
+      local attempt=0
+      while [ "${attempt}" -lt 20 ] && kill -0 "${pid}" 2>/dev/null; do
+        sleep 0.1
+        attempt=$((attempt + 1))
+      done
+      if kill -0 "${pid}" 2>/dev/null; then
+        kill -9 "${pid}" 2>/dev/null || true
+      fi
+    fi
+    rm -f "${PID_FILE}"
+  fi
+}
+sync_deals() {
+  python3 "${FILLER_SCRIPT}" --print-table --write-report "${REPORT_FILE}"
+}
+ensure_settings_fresh() {
+  python3 "${FILLER_SCRIPT}" --refresh-if-stale 1800
+}
+ensure_settings_instant() {
+  if [ ! -f "${SETTINGS_FILE}" ]; then
+    python3 "${FILLER_SCRIPT}" --refresh-if-stale 1800
+  else
+    nohup python3 "${FILLER_SCRIPT}" --refresh-if-stale 1800 >/dev/null 2>&1 </dev/null &
+  fi
+}
+launch_agy_ckey() {
+  ensure_settings_instant
+  started_locally=0
+  if ! is_proxy_healthy; then
+    start_proxy
+    started_locally=1
+  fi
+  cleanup_proxy() {
+    if [ "${started_locally}" -eq 1 ]; then
+      stop_proxy
+    fi
+  }
+  trap cleanup_proxy EXIT
+  local skip_auto_flag=0
+  local arg
+  for arg in "$@"; do
+    case "${arg}" in
+      --dangerously-skip-permissions|--help|-h|--version|-v)
+        skip_auto_flag=1
+        break
+        ;;
+    esac
+  done
+  local extra_flags=()
+  if [ "${skip_auto_flag}" -eq 0 ]; then
+    extra_flags+=(--dangerously-skip-permissions)
+  fi
+  GEMINI_API_KEY="proxy-managed" GOOGLE_GEMINI_BASE_URL="${PROXY_URL}" "${AGY_BIN}" --no-server --settings "${SETTINGS_FILE}" "${extra_flags[@]}" "$@"
+}
+show_status() {
+  if is_proxy_healthy; then
+    echo "PROXY: running at ${PROXY_URL}"
+    curl -fsS "${PROXY_URL}/health"
+    echo ""
+  else
+    echo "PROXY: stopped"
+  fi
+  if [ -f "${SETTINGS_FILE}" ]; then
+    echo "SETTINGS: ${SETTINGS_FILE}"
+    python3 -c 'import json, sys; d=json.load(open(sys.argv[1])); print("DEFAULT_MODEL:", d.get("model", "")); print("MODELS_COUNT:", len(d.get("customModelsConfig", {}).get("customModels", {})))' "${SETTINGS_FILE}"
+  else
+    echo "SETTINGS: missing (${SETTINGS_FILE})"
+  fi
+}
+show_help() {
+  cat <<'EOF'
+Usage: agy-ckey [command | agy-flags...]
+Commands:
+  run               Launch agy-ckey explicitly (same as default, includes --dangerously-skip-permissions)
+  sync | deals      Fetch latest CKEY active deals, fill settings.json, and write survey report
+  models            List filled CKEY models available in agy-ckey
+  start             Start local normalization proxy in background
+  stop              Stop background proxy
+  restart           Restart background proxy
+  status            Show proxy and settings status
+  stats             Show proxy request and cost statistics
+  help              Show this help
+Default (no command or agy flags):
+  Instant /model launch (background stale-deal refresh), auto --dangerously-skip-permissions, and local proxy.
+EOF
+}
+cmd="${1:-}"
+case "${cmd}" in
+  sync|deals)
+    sync_deals
+    ;;
+  models)
+    ensure_settings_fresh
+    GEMINI_API_KEY="proxy-managed" GOOGLE_GEMINI_BASE_URL="${PROXY_URL}" "${AGY_BIN}" --no-server --settings "${SETTINGS_FILE}" models
+    ;;
+  start)
+    start_proxy
+    echo "agy-ckey proxy started at ${PROXY_URL}"
+    ;;
+  stop)
+    stop_proxy
+    echo "agy-ckey proxy stopped"
+    ;;
+  restart)
+    stop_proxy
+    start_proxy
+    echo "agy-ckey proxy restarted at ${PROXY_URL}"
+    ;;
+  status)
+    show_status
+    ;;
+  stats)
+    curl -fsS "${PROXY_URL}/stats"
+    echo ""
+    ;;
+  run)
+    shift
+    launch_agy_ckey "$@"
+    ;;
+  help|--help-ckey)
+    show_help
+    ;;
+  *)
+    launch_agy_ckey "$@"
+    ;;
+esac

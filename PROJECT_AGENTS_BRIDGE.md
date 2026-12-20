@@ -1,6 +1,6 @@
-# Project Rules Bridge (`PROJECT_AGENTS_BRIDGE.md`)
+# Project Rules Bridge (Tùy chọn — `PROJECT_AGENTS_BRIDGE.md`)
 
-Mỗi dự án dùng một tệp `./AGENTS.md` gọn nhẹ thay vì chép toàn văn quy tắc toàn cục (~22 KB), vì cả **Antigravity (`agy`)** và **OpenCode v2** đều tự động gộp quy tắc toàn cục (`~/.gemini/AGENTS.md` hoặc `~/.config/opencode/AGENTS.md`) với `./AGENTS.md` trong cùng phiên (chép toàn văn sẽ gây nạp trùng ~44 KB ngữ cảnh và làm cạn ngân sách quy tắc `20.000` token của Antigravity).
+Mặc định **không cần tạo `./AGENTS.md` cho từng dự án**, vì **Antigravity (`agy`)** tự động nạp Root Rules toàn cục từ `~/.gemini/AGENTS.md` và `~/.gemini/config/rules/`. Chỉ tạo `./AGENTS.md` theo mẫu dưới đây khi một dự án cụ thể cần ghi đè hoặc bổ sung quy tắc riêng.
 
 ## Nội dung Mẫu cho `./AGENTS.md`
 

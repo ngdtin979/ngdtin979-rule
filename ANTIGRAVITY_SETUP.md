@@ -6,15 +6,13 @@ description: "Huong dan thiet lap va toi uu Antigravity CLI (agy), quy tac toan 
 
 Tài liệu này hướng dẫn tối ưu môi trường **Antigravity (`agy` CLI / App / IDE)** để vận hành ổn định, nạp quy tắc không tốn ngữ cảnh dư thừa và điều phối thiết lập OpenCode + CKEY (`https://ckey.vn/llm-api/setup`).
 
-## 1. Cấu trúc Quy tắc Toàn cục (`~/.gemini/`)
+## 1. Cấu trúc Root Rules Toàn cục (`~/.gemini/`)
 
-Antigravity tự động nạp quy tắc từ hệ thống tệp theo giới hạn chặt (`24.000` byte mỗi tệp, tổng ngân sách quy tắc nền `20.000` token):
+Antigravity tự động nạp Root Rules từ hệ thống tệp theo giới hạn chặt (`24.000` byte mỗi tệp, tổng ngân sách quy tắc nền `20.000` token):
 - **`~/.gemini/AGENTS.md`** (`always_on`, không cần YAML frontmatter): chép từ `~/.config/ngdtin979-rule/AGENTS.md`, giữ kích thước `<= 23.500` byte để Antigravity luôn nạp đủ 100% không bị cắt đuôi.
-- **`~/.gemini/config/rules/*.md`** (`model_decision`): chỉ chép các tệp hướng dẫn có YAML frontmatter hợp lệ (`trigger: model_decision` và `description`), gồm `ANTIGRAVITY_SETUP.md`, `OPENCODE_CONFIG.md`, `ORCHESTRATOR.md`, `AUTO_COMPACT.md`, `MEMORY_TEMPLATE.md`. Antigravity chỉ chèn mục lục mô tả vào prompt nền và đọc toàn văn khi tác vụ cần tới, giữ sạch ngân sách ngữ cảnh. Tuyệt đối không đặt tệp thiếu frontmatter `trigger` vào `~/.gemini/config/rules/` vì Antigravity sẽ âm thầm bỏ qua.
-- **Chống nạp trùng:**
-  - Xóa `~/.gemini/GEMINI.md` cũ nếu trùng nội dung với `~/.gemini/AGENTS.md`.
-  - Ở thư mục dự án, chỉ dùng 1 tệp `./AGENTS.md` cầu nối gọn nhẹ theo `PROJECT_AGENTS_BRIDGE.md`; xóa `./GEMINI.md` cầu nối cũ nếu chỉ lặp lại cùng nội dung.
-  - Không dùng cú pháp `@...` nhúng nội tuyến `./MEMORY.md` vào quy tắc để `MEMORY.md` chỉ được đọc theo nhu cầu đầu phiên.
+- **`~/.gemini/config/rules/*.md`** (`model_decision`): chỉ chép các tệp hướng dẫn Antigravity đang dùng có YAML frontmatter hợp lệ (`trigger: model_decision` và `description`), gồm `ANTIGRAVITY_SETUP.md`, `AGY_CKEY_PROXY.md`, `MEMORY_TEMPLATE.md`, `AUTO_COMPACT.md`. Antigravity chỉ chèn mục lục mô tả vào prompt nền và đọc toàn văn khi tác vụ cần tới, giữ sạch ngân sách ngữ cảnh. Tuyệt đối không đặt tệp thiếu frontmatter `trigger` vào `~/.gemini/config/rules/` vì Antigravity sẽ âm thầm bỏ qua.
+- **Không cần cấu hình rule thủ công cho từng dự án:** Root Rules tại `~/.gemini/` áp dụng trực tiếp cho mọi workspace. Xóa `~/.gemini/GEMINI.md` cũ nếu trùng nội dung với `~/.gemini/AGENTS.md`.
+- Không dùng cú pháp `@...` nhúng nội tuyến `./MEMORY.md` vào quy tắc để `MEMORY.md` chỉ được đọc theo nhu cầu đầu phiên.
 
 ## 2. Tối ưu `~/.gemini/antigravity-cli/settings.json`
 

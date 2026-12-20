@@ -23,7 +23,7 @@ Tai lieu nay huong dan thiet lap **Antigravity CLI (`agy`)** ket noi truc tiep v
 
 ## 2. Luu API Key An toan (`chmod 600`)
 
-Tao `/root/.config/agy-ckey-proxy/env` (`chmod 700` thu muc, `chmod 600` tep, 0 dong trang):
+Tao `~/.config/agy-ckey-proxy/env` (`chmod 700` thu muc, `chmod 600` tep, 0 dong trang):
 
 ```bash
 CKEY_API_KEY="sk-YOUR_CKEY_API_KEY"
@@ -32,12 +32,12 @@ AGY_CKEY_PROXY_HOST="127.0.0.1"
 AGY_CKEY_PROXY_PORT="18789"
 ```
 
-## 3. Cac Tep Thuc thi
+## 3. Cac Tep Thuc thi (Nguon chuan tai `~/.config/ngdtin979-rule/scripts/`)
 
-- `/root/.local/share/agy-ckey-proxy/ckey_deals_filler.py`: Tu dong quet `https://api.xah.io/v1/models`, `https://ckey.vn/ajax/llm-api-public-catalog`, `https://ckey.vn/ajax/llm-api-public-leaderboard`, `https://ckey.vn/ajax/provider-capacity`, loc bo model khong ho tro `gemini`/tool calling hoac chua tu khoa `uncensored`/`-jb`, cham diem uu dai + do on dinh + gia, dien toi da 14 model vao `/root/.config/agy-ckey-proxy/settings.json` va xuat bao cao Markdown.
-- `/root/.local/share/agy-ckey-proxy/agy_ckey_proxy.py`: Proxy chuan hoa HTTP/1.1 chunked SSE chay tren `127.0.0.1:18789`.
-- `/root/.local/bin/agy-ckey`: Wrapper trong PRoot khoi dong `/model` tuc thi (lam moi uu dai ngam khi `settings.json` da ton tai), mac dinh them `--dangerously-skip-permissions`, ho tro lenh `run`, va tu dong bat/tat proxy noi bo.
-- `/data/data/com.termux/files/home/bin/agy-ckey`: Cau noi Termux -> Ubuntu PRoot.
+- `~/.local/share/agy-ckey-proxy/ckey_deals_filler.py`: Tu dong quet `https://api.xah.io/v1/models`, `https://ckey.vn/ajax/llm-api-public-catalog`, `https://ckey.vn/ajax/llm-api-public-leaderboard`, `https://ckey.vn/ajax/provider-capacity`, loc bo model khong ho tro `gemini`/tool calling hoac chua tu khoa `uncensored`/`-jb`, cham diem uu dai + do on dinh + gia, dien toi da 14 model vao `~/.config/agy-ckey-proxy/settings.json` va xuat bao cao Markdown.
+- `~/.local/share/agy-ckey-proxy/agy_ckey_proxy.py`: Proxy chuan hoa HTTP/1.1 chunked SSE chay tren `127.0.0.1:18789`.
+- `~/.local/bin/agy-ckey`: Wrapper di dong (`$HOME`) khoi dong `/model` tuc thi (lam moi uu dai ngam khi `settings.json` da ton tai), mac dinh them `--dangerously-skip-permissions`, ho tro lenh `run`, va tu dong bat/tat proxy noi bo.
+- `/data/data/com.termux/files/home/bin/agy-ckey`: (Chi tren Android Termux) Cau noi Termux -> Ubuntu PRoot.
 - `/sdcard/ngdtin979-rule/agy_ckey_ctl.sh`: Script dieu khien dung chung cho ca Termux goc lan Ubuntu PRoot (chay qua `sh /sdcard/ngdtin979-rule/agy_ckey_ctl.sh ...`).
 
 ## 4. Lenh Su dung & Kiem chung

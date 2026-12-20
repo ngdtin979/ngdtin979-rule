@@ -1,95 +1,75 @@
-# Kịch bản Tự động Khởi tạo Antigravity & OpenCode (`BOOTSTRAP.md`)
+# Kịch bản Tự động Khởi tạo Antigravity Root Rules & CKEY Proxy (`BOOTSTRAP.md`)
 
-**Quy tắc thực thi:** Khi được gọi từ **Antigravity (`agy`)** (hoặc agent đang hoạt động), chạy thẳng từ **Bước 1 đến Bước 7** không dừng hỏi xác nhận (chỉ dừng duy nhất ở Bước 3 nếu hoàn toàn không có CKEY API key trong prompt lẫn trên máy). Sau khi clone về `~/.config/ngdtin979-rule`, đọc mọi tệp hướng dẫn trực tiếp từ thư mục local đó (không cần fetch web thêm). Tuyệt đối không ghi API key vào `./AGENTS.md`, `./MEMORY.md`, mã nguồn dự án, kho Git hay tin nhắn trả lời.
+**Quy tắc thực thi:** Khi được gọi từ **Antigravity (`agy`)** (hoặc agent đang hoạt động), chạy thẳng từ **Bước 1 đến Bước 6** không dừng hỏi xác nhận (chỉ dừng duy nhất ở Bước 3 nếu hoàn toàn không có CKEY API key trong prompt lẫn trên máy). Sau khi clone về `~/.config/ngdtin979-rule`, đọc mọi tệp hướng dẫn và sao chép script trực tiếp từ thư mục local đó. Tuyệt đối không ghi API key vào `./AGENTS.md`, `./MEMORY.md`, mã nguồn dự án, kho Git hay tin nhắn trả lời.
 
-## Bước 1: Kéo Quy tắc cho Antigravity, OpenCode và Dự án Hiện tại
+## Bước 1: Kéo Kho Lưu trữ về `~/.config/ngdtin979-rule`
 
-1. Kéo kho lưu trữ về `~/.config/ngdtin979-rule`:
-   ```bash
-   if [ -d ~/.config/ngdtin979-rule/.git ]; then
-     git -C ~/.config/ngdtin979-rule pull --ff-only
-   else
-     mkdir -p ~/.config
-     git clone https://github.com/ngdtin979/ngdtin979-rule.git ~/.config/ngdtin979-rule
-   fi
-   ```
-2. Cài quy tắc toàn cục cho **Antigravity (`~/.gemini/`)** (chỉ chép các tệp có YAML frontmatter `trigger: model_decision` vào `~/.gemini/config/rules/` để không bị Antigravity loại bỏ hoặc ăn cạn ngân sách `20.000` token):
+```bash
+if [ -d ~/.config/ngdtin979-rule/.git ]; then
+  git -C ~/.config/ngdtin979-rule pull --ff-only
+else
+  mkdir -p ~/.config
+  git clone https://github.com/ngdtin979/ngdtin979-rule.git ~/.config/ngdtin979-rule
+fi
+```
+
+## Bước 2: Cài đặt Root Rules Toàn cục (`~/.gemini/`) — Không Tạo Rule Thủ công Từng Dự án
+
+1. Chép quy tắc toàn cục và các tài liệu `trigger: model_decision` đang hoạt động của Antigravity vào `~/.gemini/`:
    ```bash
    mkdir -p ~/.gemini/config/rules
    cp ~/.config/ngdtin979-rule/AGENTS.md ~/.gemini/AGENTS.md
-   cp ~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md ~/.config/ngdtin979-rule/OPENCODE_CONFIG.md ~/.config/ngdtin979-rule/ORCHESTRATOR.md ~/.config/ngdtin979-rule/AUTO_COMPACT.md ~/.config/ngdtin979-rule/MEMORY_TEMPLATE.md ~/.gemini/config/rules/
-   rm -f ~/.gemini/GEMINI.md ~/.gemini/config/GEMINI.md
+   cp ~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md ~/.config/ngdtin979-rule/AGY_CKEY_PROXY.md ~/.config/ngdtin979-rule/MEMORY_TEMPLATE.md ~/.config/ngdtin979-rule/AUTO_COMPACT.md ~/.gemini/config/rules/
+   rm -f ~/.gemini/GEMINI.md ~/.gemini/config/GEMINI.md ~/.gemini/config/rules/OPENCODE_CONFIG.md ~/.gemini/config/rules/ORCHESTRATOR.md
+   wc -c ~/.gemini/AGENTS.md
    ```
-3. Cài quy tắc toàn cục và tài liệu tham chiếu cho **OpenCode (`~/.config/opencode/`)**:
+   - Kiểm tra `wc -c ~/.gemini/AGENTS.md` phải `<= 24000` byte.
+2. Hợp nhất an toàn `"usageIndicators": ["context"]` vào `~/.gemini/antigravity-cli/settings.json` (giữ nguyên đăng nhập tài khoản Google, `model`, `orchestrator` và `trustedWorkspaces`, tuyệt đối không ghi đè `modelProvider` vào tệp gốc này).
+3. **Không tự tạo `./AGENTS.md` cho từng dự án:** Root Rules tại `~/.gemini/AGENTS.md` + `~/.gemini/config/rules/` tự động áp dụng cho mọi thư mục làm việc. Chỉ tạo `./MEMORY.md` theo `MEMORY_TEMPLATE.md` khi bắt đầu làm việc thực tế trên một dự án có từ 2 tệp mã nguồn trở lên.
+
+## Bước 3: Xác định CKEY API Key (`https://ckey.vn/llm-api/setup`)
+
+1. **Ưu tiên 1 — Key đi kèm ngay trong prompt của người dùng:** Nếu tin nhắn của người dùng kèm chuỗi `sk-...`, dùng ngay key đó và đi tiếp sang Bước 4, **KHÔNG hỏi lại**.
+2. **Ưu tiên 2 — Key đã có sẵn trên máy:** Kiểm tra theo thứ tự: `~/.config/agy-ckey-proxy/env` (`CKEY_API_KEY`), biến môi trường `$CKEY_API_KEY`, hoặc `~/.config/opencode/opencode.json` (`providers.ckey.settings.apiKey`). Nếu có key hợp lệ (không rỗng, không phải `sk-YOUR_CKEY_API_KEY`), tái sử dụng luôn và đi tiếp sang Bước 4.
+3. **Ưu tiên 3 — Chưa có key ở cả hai nơi:** Dừng lại và hỏi người dùng đúng 1 câu ngắn gọn, rõ ràng: mời nhập CKEY API key (`sk-...`, lấy tại `https://ckey.vn/llm-api/setup`) để cấu hình `agy-ckey`, hoặc trả lời `skip` nếu chỉ muốn cài Root Rules cho `agy` mà chưa dùng CKEY.
+4. Khi đã có key, lưu duy nhất vào `~/.config/agy-ckey-proxy/env` với quyền `chmod 700 ~/.config/agy-ckey-proxy && chmod 600 ~/.config/agy-ckey-proxy/env` (0 dòng trắng):
    ```bash
-   mkdir -p ~/.config/opencode/rules
-   cp ~/.config/ngdtin979-rule/AGENTS.md ~/.config/opencode/AGENTS.md
-   cp ~/.config/ngdtin979-rule/*.md ~/.config/opencode/rules/
-   rm -f ~/.config/opencode/GEMINI.md
+   CKEY_API_KEY="sk-YOUR_CKEY_API_KEY"
+   CKEY_UPSTREAM_BASE="https://api.xah.io"
+   AGY_CKEY_PROXY_HOST="127.0.0.1"
+   AGY_CKEY_PROXY_PORT="18789"
    ```
-4. Tạo `./AGENTS.md` tại thư mục dự án hiện tại bằng công cụ ghi tệp theo đúng mẫu trong `~/.config/ngdtin979-rule/PROJECT_AGENTS_BRIDGE.md` (không chép toàn văn ~22 KB). Nếu tồn tại `./GEMINI.md` cầu nối cũ không chứa quy tắc riêng biệt ngoài cầu nối, xóa `./GEMINI.md` để tránh nạp đôi.
-5. Kiểm tra `./MEMORY.md`: nếu chưa có và dự án đã có từ 2 tệp mã nguồn trở lên, khảo sát thực tế rồi khởi tạo `./MEMORY.md` theo mẫu bên trong `~/.config/ngdtin979-rule/MEMORY_TEMPLATE.md` (`<= 6.000` byte, không dùng YAML frontmatter trong `./MEMORY.md`).
 
-## Bước 2: Tối ưu Cấu hình Antigravity (`agy`)
+## Bước 4: Cài đặt `agy-ckey` Di động từ `~/.config/ngdtin979-rule/scripts/`
 
-Theo `~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md`:
-1. Kiểm tra `wc -c ~/.gemini/AGENTS.md` phải `<= 24000` byte.
-2. Nếu tồn tại `~/.gemini/antigravity-cli/settings.json` (hoặc đang chạy trên Antigravity CLI), hợp nhất an toàn (giữ nguyên `model`, `orchestrator`, `trustedWorkspaces`, tuyệt đối không ghi đè đăng nhập Google bằng `modelProvider` trừ khi người dùng yêu cầu) để bảo đảm có `"usageIndicators": ["context"]` (hiển thị `%` ngữ cảnh nhắc `/compact`).
+(Bỏ qua Bước 4 và Bước 5 nếu người dùng chọn `skip` ở Bước 3.)
 
-## Bước 3: Xác định CKEY API Key (`https://ckey.vn/llm-api/setup`, 3 Mức Ưu tiên)
-
-1. **Ưu tiên 1 — Key đi kèm ngay trong prompt của người dùng:** Nếu tin nhắn của người dùng kèm chuỗi `sk-...` cạnh link repo, dùng ngay key đó và đi tiếp sang Bước 4, **KHÔNG hỏi lại**.
-2. **Ưu tiên 2 — Key đã có sẵn trên máy:** Nếu prompt không kèm key nhưng `~/.config/opencode/opencode.json` đã có `providers.ckey.settings.apiKey` hợp lệ (không rỗng, không phải `sk-YOUR_CKEY_API_KEY`) hoặc biến môi trường `CKEY_API_KEY` đã được đặt, tái sử dụng luôn và đi tiếp sang Bước 4 (chỉ hỏi lại nếu Bước 4 trả về `401` hoặc `403`).
-3. **Ưu tiên 3 — Chưa có key ở cả hai nơi:** Dừng lại hỏi đúng 1 câu ngắn xin CKEY API key từ `https://ckey.vn/llm-api/setup` (dạng `sk-...`); nhận xong chạy tiếp ngay từ Bước 4 đến Bước 7.
-
-## Bước 4: Xác thực API Key, Quét `https://api.xah.io/v1/models` & Chọn Cặp Orchestrator Thực tế
-
-1. Gọi danh sách model từ CKEY:
+1. Sao chép các script chuẩn di động (`$HOME`-based, 0 dòng trắng):
    ```bash
-   curl -fsSL -H "Authorization: Bearer <API_KEY>" https://api.xah.io/v1/models
+   mkdir -p ~/.local/share/agy-ckey-proxy ~/.local/bin
+   cp ~/.config/ngdtin979-rule/scripts/ckey_deals_filler.py ~/.local/share/agy-ckey-proxy/ckey_deals_filler.py
+   cp ~/.config/ngdtin979-rule/scripts/agy_ckey_proxy.py ~/.local/share/agy-ckey-proxy/agy_ckey_proxy.py
+   cp ~/.config/ngdtin979-rule/scripts/agy-ckey ~/.local/bin/agy-ckey
+   chmod 755 ~/.local/bin/agy-ckey
    ```
-   - Xác định nhóm model đang tồn tại theo thứ tự ưu tiên từ `ORCHESTRATOR.md`:
-     - Planner (`orchestrator`, `plan`): `sypham98/claude-opus-5` -> `rouyea98/claude-opus-5-5` -> `sypham98/claude-opus-5-5` -> `anhyeu00m/claude-opus-5` -> `sypham98/claude-sonnet-5`.
-     - Executor (`executor`, `build`, `general`, `explore`): `levuphong2909/deepseek-v4.1-flash-1214` -> `tdsang1999/deepseek-v4-1-flash-1017` -> `levuphong2909/deepseek-v4.1-flash-1017` -> `mainnewnol/gpt-6-luna` -> `levuphong2909/gpt-6-luna` -> `deepseek-v4.1-flash`.
-     - Compaction & Nền (`compaction`, `summary`, `title`): `sypham98/glm-5.3-flash` -> `anhyeu00m/glm-5.3` -> `tranhieu13102003/claude-haiku-5-5`.
-2. Gửi thử `POST https://api.xah.io/v1/chat/completions` (`stream: true`, `max_tokens: 120`, kèm mảng `tools`) với ứng viên Planner, Executor và Compaction để xác thực key, HTTP `200` và khả năng gọi công cụ qua SSE (không timeout, không rỗng `tool_calls`):
-   - Nếu trả về `401`, báo lỗi key không hợp lệ và hỏi lại người dùng ở Bước 3.
-   - Nếu một model ứng viên trả lỗi tạm thời hoặc không còn active, tự động chuyển sang model fallback kế tiếp trong danh sách đã trả về `200`.
-3. Áp giới hạn an toàn cho từng model đưa vào `opencode.json`: nếu `/v1/models` trả `context == 0`, đặt `limit.context = 128000`, `limit.output = 32768`; nếu `context == 1000000` (hoặc lớn hơn) và `max_output == 0`, đặt `limit.output = 32768`, ngược lại đặt tối đa `65536`. Không ghi trường `cost` bằng số VND.
+2. Bảo đảm `~/.local/bin` nằm trong `PATH` (`~/.bashrc` / `~/.zshrc` nếu chưa có).
+3. Nếu chạy trên Android Termux + Ubuntu PRoot (`/data/data/com.termux/files/home` tồn tại):
+   - Tạo cầu nối `/data/data/com.termux/files/home/bin/agy-ckey` (`chmod 755`, 0 dòng trắng) theo `ANTIGRAVITY_SETUP.md`.
+   - Nếu `/sdcard` ghi được, đồng bộ tài liệu và `scripts/agy_ckey_ctl.sh` vào `/sdcard/ngdtin979-rule/` (tuyệt đối không chép `env` hay key ra `/sdcard`).
 
-## Bước 5: Cấu hình `~/.config/opencode/opencode.json` & Plugin Tự động `/compact`
+## Bước 5: Đồng bộ Ưu đãi & Kiểm chứng Thực tế
 
-1. Dùng công cụ ghi tệp ghi/hợp nhất `~/.config/opencode/opencode.json` (loại bỏ hoàn toàn mọi provider cũ):
-   - `"$schema": "https://opencode.ai/config.json"`
-   - `"default_agent": "orchestrator"`
-   - `"policies"`: `[{ "action": "provider.use", "resource": "*", "effect": "deny" }, { "action": "provider.use", "resource": "ckey", "effect": "allow" }]` (dồn 100% OpenCode về `ckey`, chặn provider mặc định `opencode/*`)
-   - `"compaction": { "auto": true, "background": true }`
-   - `"model"` = `ckey/<executor>` đã kiểm chứng ở Bước 4
-   - `"agents"` đầy đủ từ `~/.config/ngdtin979-rule/ORCHESTRATOR.md` (`orchestrator`, `executor`, `plan`, `build`, `general`, `explore`, `compaction`, `summary`, `title`) với các model đã chọn ở Bước 4
-   - `"providers": { "ckey": ... }` từ `~/.config/ngdtin979-rule/OPENCODE_CONFIG.md` kèm `apiKey` thật (`package: "@opencode/ai/providers/openai-compatible"`, `baseURL: "https://api.xah.io/v1"`, `compatibility: { "reasoningField": "reasoning_content" }`), chỉ giữ đúng 3 model đã chọn và kiểm chứng ở Bước 4 trong `providers.ckey.models` (không thêm model thừa).
-2. Đặt quyền bảo mật:
-   ```bash
-   chmod 600 ~/.config/opencode/opencode.json
-   ```
-3. Tạo thư mục `~/.config/opencode/plugins` và ghi nguyên văn mã nguồn `~/.config/opencode/plugins/auto-compact.js` (v2, ngưỡng `120K`/`80K` + cooldown `12` message) từ `~/.config/ngdtin979-rule/AUTO_COMPACT.md` (**0 dòng trắng**), kiểm tra `grep -c '^$' ~/.config/opencode/plugins/auto-compact.js` trả về `0`.
+```bash
+~/.local/bin/agy-ckey sync
+~/.local/bin/agy-ckey models | grep 'CKEY'
+```
 
-## Bước 6: Kiểm tra Cầu nối Termux & Chống Đơ PRoot (nếu chạy trên Android)
+- Nếu `agy-ckey sync` trả về `401` hoặc `403`, báo rõ key không hợp lệ và quay lại hỏi người dùng ở Bước 3.
+- Chạy 1 bài test end-to-end trong thư mục tạm `/tmp/agy_ckey_boot_$$` (xóa sau khi xong) với model `CKEY` rẻ nhất (ví dụ `dungcsnd113/deepseek-v4.1-flash-1214` hoặc model đầu bảng), không truyền `--dangerously-skip-permissions` để xác nhận cờ mặc định tự bật, `EXIT 0`, và `~/.gemini/antigravity-cli/settings.json` gốc không bị thay đổi.
 
-Nếu tồn tại `/data/data/com.termux/files/home`:
-1. Kiểm tra `~/bin/opencode` và `~/bin/agy` đã truyền `LANG=C.UTF-8`, `LC_ALL=C.UTF-8`, `CKEY_API_KEY`, `OPENCODE_*`, không có dòng trống và qua `bash -n`.
-2. Kiểm tra `~/.termux/termux.properties` và `/usr/local/bin/tail` theo Bước 3 của `~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md`.
+## Bước 6: Báo cáo Kết quả
 
-## Bước 7: Kiểm chứng Thực tế & Báo cáo
-
-1. Chạy lần lượt:
-   ```bash
-   wc -c ~/.gemini/AGENTS.md ~/.config/opencode/AGENTS.md
-   opencode --standalone debug config
-   opencode --standalone debug agents
-   opencode --standalone models | grep '^ckey/'
-   ! opencode --standalone models | grep -qv '^ckey/'
-   timeout 40 opencode --standalone run --archived --agent orchestrator "Reply with only OK. Do not call any tools or subagents."
-   timeout 40 opencode --standalone run --archived --agent build "Reply with only OK. Do not call any tools."
-   ```
-2. Kiểm chứng `auto-compact` v2 theo Bước 4 của `~/.config/ngdtin979-rule/AUTO_COMPACT.md` (unit test ngưỡng `120K`/`80K` + cooldown `12` message + kiểm phiên ngắn không bị nén thừa; nhắc chạy `opencode service restart` nếu đang có daemon nền và không có TUI đang bận).
-3. Báo cáo ngắn gọn bằng văn bản thuần túy (không emoji, tuyệt đối không in lại API key): các tệp Antigravity + OpenCode + dự án đã thiết lập, cặp model CKEY Orchestrator đang hoạt động, kết quả kiểm chứng thực tế, và nhắc người dùng gõ `/compact` nếu ngữ cảnh Antigravity đã cao.
+Báo cáo ngắn gọn bằng văn bản thuần túy (không emoji, tuyệt đối không in lại API key):
+- Root Rules đã cài tại `~/.gemini/AGENTS.md` và `~/.gemini/config/rules/`.
+- Model CKEY mặc định đã điền sẵn cho `agy-ckey` (nếu có cài CKEY) và kết quả kiểm chứng thực tế.
+- Cách dùng: `agy` (tài khoản Google gốc) và `agy-ckey` (CKEY proxy, mở `/model` tức thì, tự bỏ qua hỏi quyền).
