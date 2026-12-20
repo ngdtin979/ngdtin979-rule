@@ -127,6 +127,7 @@ def fetch_catalog_metadata():
     queries = [
         f"{CKEY_CATALOG_BASE_URL}?sale=1&per_page=100",
         f"{CKEY_CATALOG_BASE_URL}?free=1&per_page=100",
+        f"{CKEY_CATALOG_BASE_URL}?pricing=request&cap=tool_calls&per_page=100",
         f"{CKEY_CATALOG_BASE_URL}?cap=tool_calls&family=claude&per_page=60",
         f"{CKEY_CATALOG_BASE_URL}?cap=tool_calls&family=deepseek&per_page=60",
         f"{CKEY_CATALOG_BASE_URL}?cap=tool_calls&family=gemini&per_page=40",
@@ -222,8 +223,40 @@ def format_vnd_compact(amount):
         return f"{formatted}d"
     formatted = f"{value:.2f}".rstrip("0").rstrip(".")
     return f"{formatted}d"
+def get_pure_per_request_price(pricing):
+    if not isinstance(pricing, dict):
+        return None
+    input_price = pricing.get("input")
+    output_price = pricing.get("output")
+    has_input_fee = input_price is not None and float(input_price) > 0
+    has_output_fee = output_price is not None and float(output_price) > 0
+    per_request = pricing.get("per_request")
+    if per_request is not None and float(per_request) > 0 and not has_input_fee:
+        return float(per_request)
+    min_charge = pricing.get("min_charge_per_request")
+    if min_charge is not None and float(min_charge) > 0 and not has_input_fee and not has_output_fee:
+        return float(min_charge)
+    return None
+def is_verified_per_request_candidate(item):
+    price = item.get("per_request_price")
+    if price is None or price <= 0 or price > 35.0:
+        return False
+    catalog_info = item.get("catalog", {}) or {}
+    if not catalog_info:
+        return False
+    if not catalog_info.get("supports_gemini", False) or not catalog_info.get("supports_tools", False):
+        return False
+    success_rate = catalog_info.get("success_rate")
+    if success_rate is not None and float(success_rate) < 95.0:
+        return False
+    return True
 def discount_sort_key(item):
     return (-item["active_sale_percent"], -item["score"], item["id"])
+def menu_sort_key(item):
+    per_req_price = item.get("per_request_price")
+    if per_req_price is not None:
+        return (0, per_req_price, -item["active_sale_percent"], -item["score"], item["id"])
+    return (1, -item["active_sale_percent"], -item["score"], 0.0, item["id"])
 def format_remaining_time(sale_ends_at, now_ts):
     if not sale_ends_at or sale_ends_at <= 0:
         return "Khong gioi han"
@@ -298,23 +331,38 @@ def select_curated_models(candidates, limit):
         selected.append(item)
         return True
     by_id = {item["id"]: item for item in candidates}
-    claude_deals = [item for item in candidates if item["family"] == "claude" and item["active_sale_percent"] > 0]
-    deepseek_deals = [item for item in candidates if item["family"] == "deepseek" and item["active_sale_percent"] > 0]
-    other_deals = [item for item in candidates if item["family"] not in ("claude", "deepseek") and item["active_sale_percent"] > 0]
+    per_req_verified = [item for item in candidates if is_verified_per_request_candidate(item)]
+    per_req_verified.sort(key=lambda item: (item["per_request_price"], -item["score"], item["id"]))
+    per_req_quota = min(8, max(1, limit - 6)) if limit >= 10 else limit
+    provider_counts = {}
+    for item in per_req_verified:
+        if len(selected) >= per_req_quota:
+            break
+        provider_name = item["id"].split("/", 1)[0] if "/" in item["id"] else item["id"]
+        if provider_counts.get(provider_name, 0) >= 2:
+            continue
+        if add_if_valid(item):
+            provider_counts[provider_name] = provider_counts.get(provider_name, 0) + 1
+    token_candidates = [item for item in candidates if item.get("per_request_price") is None]
+    token_candidates.sort(key=discount_sort_key)
+    claude_deals = [item for item in token_candidates if item["family"] == "claude" and item["active_sale_percent"] > 0]
+    other_deals = [item for item in token_candidates if item["family"] != "claude" and item["active_sale_percent"] > 0]
     for item in claude_deals[:3]:
         add_if_valid(item)
-    for item in deepseek_deals[:3]:
-        add_if_valid(item)
-    for item in other_deals[:4]:
+    for item in other_deals[:3]:
         add_if_valid(item)
     for fallback_id in GUARANTEED_FALLBACK_IDS:
         if fallback_id in by_id:
             add_if_valid(by_id[fallback_id])
-    for item in candidates:
+    for item in per_req_verified:
         if len(selected) >= limit:
             break
         add_if_valid(item)
-    selected.sort(key=discount_sort_key)
+    for item in token_candidates:
+        if len(selected) >= limit:
+            break
+        add_if_valid(item)
+    selected.sort(key=menu_sort_key)
     return selected
 def build_custom_model_entry(item, rank, rank_width, max_context_cap):
     model_id = item["id"]
@@ -370,7 +418,7 @@ def build_settings_payload(selected_models, base_settings_path, max_context_cap)
     for rank, item in enumerate(selected_models, 1):
         key_slug, model_entry = build_custom_model_entry(item, rank, rank_width, max_context_cap)
         custom_models[key_slug] = model_entry
-        if not default_label and item["family"] == "claude":
+        if not default_label and item.get("per_request_price") is not None:
             default_label = model_entry["label"]
     if not default_label and custom_models:
         default_label = next(iter(custom_models.values()))["label"]
@@ -468,7 +516,7 @@ def write_survey_report(report_path, cache_data, now_ts):
         "  - `https://ckey.vn/ajax/provider-capacity?model=<slug>` (do tre `p50`/`p95`, `peak_rps_1s` 7 ngay)",
         "  - `wss://ckey.vn/ws/live` (live map WebSocket)",
         "",
-        "## 2. Cac Model Da Tu dong Dien vao `agy-ckey` (Xep theo Uu dai Giam dan)",
+        "## 2. Cac Model Da Tu dong Dien vao `agy-ckey` (Uu tien `/req` tu be den lon, sau do uu dai `/1M`)",
         "",
         "| Hang | Model | Giam gia | Gia (VND) | Cache doc | Success / Uptime | Latency p50 / p95 | Het han uu dai |",
         "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
@@ -576,6 +624,7 @@ def main():
             "context": int(raw.get("context") or 0),
             "max_output": int(raw.get("max_output") or 0),
             "pricing": pricing,
+            "per_request_price": get_pure_per_request_price(pricing),
             "active_sale_percent": active_sale_percent,
             "family": infer_family(model_id, catalog_info),
             "catalog": catalog_info,
@@ -583,8 +632,10 @@ def main():
         }
         entry["score"] = score_candidate(entry, now_ts)
         candidates.append(entry)
-    candidates.sort(key=discount_sort_key)
+    candidates.sort(key=menu_sort_key)
     selected_models = select_curated_models(candidates, max(1, args.limit))
+    per_request_models = [item for item in candidates if is_verified_per_request_candidate(item)]
+    per_request_models.sort(key=lambda item: (item["per_request_price"], -item["score"], item["id"]))
     capacity_map = fetch_capacity_for_models([item["id"] for item in selected_models])
     for item in selected_models:
         if item["id"] in capacity_map:
@@ -592,11 +643,13 @@ def main():
     settings_payload = build_settings_payload(selected_models, args.base_settings, max_context_cap)
     write_json_atomic(args.output_settings, settings_payload)
     active_deals = [item for item in candidates if item["active_sale_percent"] > 0]
+    active_deals.sort(key=discount_sort_key)
     cache_payload = {
         "generated_at": now_ts,
         "max_context_cap": max_context_cap,
         "total_v1_models": len(raw_models),
         "selected_models": selected_models,
+        "per_request_models": per_request_models[:30],
         "active_deals": active_deals[:50],
         "leaderboard_models": lb_models_rows,
         "leaderboard_providers": lb_providers_rows,

@@ -22,7 +22,7 @@ DEFAULT_UPSTREAM_TIMEOUT = 300
 DEFAULT_COOLDOWN_SECONDS = 60
 DEFAULT_MAX_RETRY_WAIT = 45
 DEFAULT_MIN_INTERVAL_MS = 0
-MAX_FAILOVER_CANDIDATES = 4
+MAX_FAILOVER_CANDIDATES = 5
 RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
 TRANSIENT_BACKOFF_SECONDS = (1.5, 3.5)
 RATE_LIMIT_BACKOFF_SECONDS = (4.0, 10.0, 20.0)
@@ -64,6 +64,7 @@ CATALOG_CACHE = {
     "flash": FALLBACK_LITE_MODEL,
     "pro": FALLBACK_PRO_MODEL,
     "selected_models": [],
+    "per_request_models": [],
     "active_deals": [],
 }
 COOLDOWN_LOCK = threading.Lock()
@@ -157,11 +158,13 @@ def load_catalog_snapshot():
         flash_candidate = ""
         pro_candidate = ""
         selected_models = []
+        per_request_models = []
         active_deals = []
         try:
             with open(DEFAULT_CACHE_PATH, "r", encoding="utf-8") as handle:
                 cache = json.load(handle)
             selected_models = cache.get("selected_models", []) or []
+            per_request_models = cache.get("per_request_models", []) or []
             active_deals = cache.get("active_deals", []) or []
             for item in selected_models:
                 model_id = str(item.get("id") or "").strip()
@@ -185,6 +188,7 @@ def load_catalog_snapshot():
         CATALOG_CACHE["flash"] = flash_candidate or FALLBACK_LITE_MODEL
         CATALOG_CACHE["pro"] = pro_candidate or FALLBACK_PRO_MODEL
         CATALOG_CACHE["selected_models"] = selected_models
+        CATALOG_CACHE["per_request_models"] = per_request_models
         CATALOG_CACHE["active_deals"] = active_deals
         return dict(CATALOG_CACHE)
 def resolve_alias_for_tier(tier, server):
@@ -229,37 +233,47 @@ def infer_family_from_id(model_id):
         if family in lowered:
             return family
     return "other"
-def is_price_safe_candidate(item, primary_family, primary_input_price):
+def get_pure_per_request_price(item):
+    cached_price = item.get("per_request_price")
+    if cached_price is not None and float(cached_price) > 0:
+        return float(cached_price)
     pricing = item.get("pricing", {}) or {}
-    per_request = pricing.get("per_request")
     input_price = pricing.get("input")
+    output_price = pricing.get("output")
+    has_input_fee = input_price is not None and float(input_price) > 0
+    has_output_fee = output_price is not None and float(output_price) > 0
+    per_request = pricing.get("per_request")
+    if per_request is not None and float(per_request) > 0 and not has_input_fee:
+        return float(per_request)
     min_charge = pricing.get("min_charge_per_request")
+    if min_charge is not None and float(min_charge) > 0 and not has_input_fee and not has_output_fee:
+        return float(min_charge)
+    return None
+def is_price_safe_candidate(item, primary_family, primary_input_price):
+    per_req_price = get_pure_per_request_price(item)
+    if per_req_price is not None:
+        if primary_family in ("deepseek", "glm", "gemini", "qwen"):
+            return per_req_price <= 30.0
+        return per_req_price <= 60.0
+    pricing = item.get("pricing", {}) or {}
+    input_price = pricing.get("input")
     if primary_family in ("deepseek", "glm", "gemini", "qwen"):
-        if per_request is not None and float(per_request) > 0:
-            return float(per_request) <= 25.0
         if input_price is not None and float(input_price) > 0:
             return float(input_price) <= 1000.0
-        if min_charge is not None and float(min_charge) > 0:
-            return float(min_charge) <= 25.0
         return True
-    if per_request is not None and float(per_request) > 0:
-        return float(per_request) <= 60.0
     if input_price is not None and float(input_price) > 0:
         ceiling = max(2500.0, primary_input_price * 2.0) if primary_input_price > 0 else 2500.0
         return float(input_price) <= ceiling
     return True
 def candidate_cost_rank(item):
+    per_req_price = get_pure_per_request_price(item)
+    if per_req_price is not None:
+        return (0, per_req_price, str(item.get("id") or ""))
     pricing = item.get("pricing", {}) or {}
-    per_request = pricing.get("per_request")
     input_price = pricing.get("input")
-    min_charge = pricing.get("min_charge_per_request")
-    if per_request is not None and float(per_request) > 0:
-        return (0, float(per_request))
     if input_price is not None and float(input_price) > 0:
-        return (1, float(input_price))
-    if min_charge is not None and float(min_charge) > 0:
-        return (0, float(min_charge))
-    return (0, 0.0)
+        return (1, float(input_price), str(item.get("id") or ""))
+    return (1, 999999.0, str(item.get("id") or ""))
 def build_failover_candidates(primary_model, server):
     if not primary_model:
         return []
@@ -273,8 +287,9 @@ def build_failover_candidates(primary_model, server):
             return candidates
     snapshot = load_catalog_snapshot()
     selected_ids = {str(entry.get("id") or "").strip() for entry in snapshot.get("selected_models", [])}
+    per_req_ids = {str(entry.get("id") or "").strip() for entry in snapshot.get("per_request_models", [])}
     pool_by_id = {}
-    for entry in snapshot.get("selected_models", []) + snapshot.get("active_deals", []):
+    for entry in snapshot.get("per_request_models", []) + snapshot.get("selected_models", []) + snapshot.get("active_deals", []):
         entry_id = str(entry.get("id") or "").strip()
         if entry_id and entry_id not in pool_by_id:
             pool_by_id[entry_id] = entry
@@ -282,9 +297,13 @@ def build_failover_candidates(primary_model, server):
     primary_family = str(primary_entry.get("family") or infer_family_from_id(primary_model)).lower()
     primary_pricing = primary_entry.get("pricing", {}) or {}
     primary_input_price = float(primary_pricing.get("input") or 0.0)
-    _, primary_base = split_model_parts(primary_model)
-    same_base = []
-    same_family = []
+    primary_is_per_req = get_pure_per_request_price(primary_entry) is not None
+    primary_provider, primary_base = split_model_parts(primary_model)
+    per_req_same_base = []
+    per_req_same_family = []
+    per_req_other_flash = []
+    token_same_base = []
+    token_same_family = []
     for entry_id, entry in pool_by_id.items():
         if entry_id in candidates:
             continue
@@ -295,19 +314,37 @@ def build_failover_candidates(primary_model, server):
             continue
         _, candidate_base = split_model_parts(entry_id)
         candidate_family = str(entry.get("family") or infer_family_from_id(entry_id)).lower()
-        if candidate_base == primary_base:
-            same_base.append(entry)
-        elif candidate_family == primary_family and entry_id in selected_ids:
-            same_family.append(entry)
-    same_base.sort(key=candidate_cost_rank)
-    same_family.sort(key=candidate_cost_rank)
-    for group in (same_base, same_family):
-        for entry in group:
-            entry_id = str(entry.get("id") or "").strip()
-            if entry_id and entry_id not in candidates:
+        is_pure_req = get_pure_per_request_price(entry) is not None
+        if is_pure_req:
+            if candidate_base == primary_base:
+                per_req_same_base.append(entry)
+            elif candidate_family == primary_family and (entry_id in per_req_ids or entry_id in selected_ids):
+                per_req_same_family.append(entry)
+            elif primary_is_per_req and primary_family in ("deepseek", "glm", "gemini", "qwen") and candidate_family in ("deepseek", "glm", "gemini", "qwen") and entry_id in per_req_ids:
+                per_req_other_flash.append(entry)
+        else:
+            if candidate_base == primary_base:
+                token_same_base.append(entry)
+            elif candidate_family == primary_family and entry_id in selected_ids:
+                token_same_family.append(entry)
+    for group in (per_req_same_base, per_req_same_family, per_req_other_flash, token_same_base, token_same_family):
+        group.sort(key=candidate_cost_rank)
+    used_providers = {primary_provider} if primary_provider else set()
+    ordered_groups = (per_req_same_base, per_req_same_family, per_req_other_flash, token_same_base, token_same_family) if primary_is_per_req else (per_req_same_base, token_same_base, per_req_same_family, token_same_family)
+    for pass_distinct_provider in (True, False):
+        for group in ordered_groups:
+            for entry in group:
+                entry_id = str(entry.get("id") or "").strip()
+                if not entry_id or entry_id in candidates:
+                    continue
+                provider_name, _ = split_model_parts(entry_id)
+                if pass_distinct_provider and provider_name and provider_name in used_providers:
+                    continue
                 candidates.append(entry_id)
-            if len(candidates) >= MAX_FAILOVER_CANDIDATES:
-                return candidates
+                if provider_name:
+                    used_providers.add(provider_name)
+                if len(candidates) >= MAX_FAILOVER_CANDIDATES:
+                    return candidates
     return candidates
 def get_cooldown_remaining(model_name, now_ts=None):
     current_ts = time.time() if now_ts is None else now_ts
