@@ -36,8 +36,8 @@ Lấy CKEY API key và xem bảng model cập nhật tại `https://ckey.vn/llm-
 | `BOOTSTRAP.md` | Kịch bản 7 bước để Antigravity tự kéo rule, nhận/hỏi CKEY API key và thiết lập trọn bộ Antigravity + OpenCode |
 | `AGENTS.md` | Bộ quy tắc toàn cục dùng chung cho Antigravity (`~/.gemini/AGENTS.md`) và OpenCode (`~/.config/opencode/AGENTS.md`) |
 | `ANTIGRAVITY_SETUP.md` | Hướng dẫn tối ưu Antigravity CLI (`~/.gemini/`), frontmatter `model_decision`, `settings.json` và Termux chống đơ IME |
-| `OPENCODE_CONFIG.md` | Hướng dẫn cấu hình `opencode.json` cho OpenCode v2 dùng CKEY (3 model chuẩn + 3 model uncensored) và cầu nối Termux |
-| `ORCHESTRATOR.md` | Hướng dẫn cấu hình `orchestrator` + `executor` và cặp `orchestrator-uncensored` + `executor-uncensored` tối ưu chi phí trên CKEY |
+| `OPENCODE_CONFIG.md` | Hướng dẫn cấu hình `opencode.json` cho OpenCode v2 dùng CKEY (3 model chuẩn) và cầu nối Termux |
+| `ORCHESTRATOR.md` | Hướng dẫn cấu hình `orchestrator` + `executor` tối ưu chi phí trên CKEY |
 | `AUTO_COMPACT.md` | Hướng dẫn plugin `local.auto-compact` v2 (ngưỡng `120K`/`80K` + cooldown `12` message) và quản lý `/compact` trên Antigravity |
 | `PROJECT_AGENTS_BRIDGE.md` | Mẫu `./AGENTS.md` gọn nhẹ cho từng dự án (dùng chung cho Antigravity và OpenCode, tránh nạp trùng ngữ cảnh) |
 | `MEMORY_TEMPLATE.md` | Mẫu chuẩn 6 mục cho tệp `./MEMORY.md` ở thư mục gốc mỗi dự án |

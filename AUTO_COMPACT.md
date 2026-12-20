@@ -37,7 +37,7 @@ Nếu thiếu plugin hoặc đang dùng bản cũ không có ngưỡng `compactT
 ## 3. Tạo Plugin `~/.config/opencode/plugins/auto-compact.js` (v2 — Ngưỡng Token & Cooldown)
 
 Plugin lắng nghe `session.execution.succeeded` (đúng thư mục `context.location.directory`), bỏ qua subagent (`parentID`), phiên đã lưu trữ (`archived`), phiên lỗi (`outcome !== "succeeded"`), dừng nếu thiếu telemetry `tokens`, chỉ nén khi:
-- `input + cache.read + cache.write >= 120000` (model `1M` context) hoặc `>= 80000` (model `128K` context như `levuphong2909/deepseek-v4.1-flash-1214`, `thanhnhan9023/`), **và**
+- `input + cache.read + cache.write >= 120000` (model `1M` context) hoặc `>= 80000` (model `128K` context như `levuphong2909/deepseek-v4.1-flash-1214`), **và**
 - có tối thiểu `12` message không phải `idle` kể từ lần nén trước.
 
 Giữ nguyên **0 dòng trắng**:
@@ -93,7 +93,7 @@ export default Plugin.define({
       const tokenUsage = latestAssistantMessage.tokens
       const contextTokens = (Number(tokenUsage?.input) || 0) + (Number(tokenUsage?.cache?.read) || 0) + (Number(tokenUsage?.cache?.write) || 0)
       const modelId = String(latestAssistantMessage.model?.id || sessionInfo.model?.id || "")
-      const compactThreshold = (modelId.includes("levuphong2909/deepseek-v4.1-flash-1214") || modelId.includes("thanhnhan9023/")) ? 80000 : 120000
+      const compactThreshold = modelId.includes("levuphong2909/deepseek-v4.1-flash-1214") ? 80000 : 120000
       if (contextTokens < compactThreshold || messagesSinceCompaction < 12) {
         return
       }
@@ -152,7 +152,7 @@ Lưu ý: chỉ chạy `opencode service restart` khi không có phiên TUI đang
 - Phiên `13K` hoặc `55K` token (`20` message) trên `claude-opus-5` -> `compacted=0`.
 - Phiên `125K` token nhưng mới `5` message sau lần nén trước -> `compacted=0`.
 - Phiên `125K` token và `12` message sau lần nén trước trên `claude-opus-5` -> `compacted=1`.
-- Phiên `85K` token và `12` message trên `levuphong2909/deepseek-v4.1-flash-1214` hoặc `thanhnhan9023/` -> `compacted=1`.
+- Phiên `85K` token và `12` message trên `levuphong2909/deepseek-v4.1-flash-1214` -> `compacted=1`.
 - Thiếu `tokens` hoặc message cuối đã là `compaction` -> `compacted=0`.
 
 Kiểm tra nhanh trên CLI (phiên ngắn **không** được sinh `compaction`):
