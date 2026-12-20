@@ -200,11 +200,17 @@ def is_excluded_model(model_id, catalog_info, include_all):
     return False
 def format_vnd_compact(amount):
     value = float(amount)
+    if value <= 0:
+        return "0d"
     if value >= 1000:
         return f"{int(round(value))}d"
     if value >= 10:
-        return f"{value:.1f}d".rstrip("0").rstrip(".")
-    return f"{value:.2f}d".rstrip("0").rstrip(".")
+        formatted = f"{value:.1f}".rstrip("0").rstrip(".")
+        return f"{formatted}d"
+    formatted = f"{value:.2f}".rstrip("0").rstrip(".")
+    return f"{formatted}d"
+def discount_sort_key(item):
+    return (-item["active_sale_percent"], -item["score"], item["id"])
 def format_remaining_time(sale_ends_at, now_ts):
     if not sale_ends_at or sale_ends_at <= 0:
         return "Khong gioi han"
@@ -256,6 +262,14 @@ def score_candidate(entry, now_ts):
             value_bonus += 15.0
         elif in_val >= 8000.0:
             value_bonus -= 20.0
+    else:
+        min_charge = pricing.get("min_charge_per_request")
+        if min_charge is not None and float(min_charge) > 0:
+            min_charge_val = float(min_charge)
+            if min_charge_val <= 5.0:
+                value_bonus += 25.0
+            elif min_charge_val <= 15.0:
+                value_bonus += 15.0
     cache_read = pricing.get("cache_read")
     if cache_read is not None and float(cache_read) <= 500.0:
         value_bonus += 8.0
@@ -287,29 +301,32 @@ def select_curated_models(candidates, limit):
         if len(selected) >= limit:
             break
         add_if_valid(item)
+    selected.sort(key=discount_sort_key)
     return selected
-def build_custom_model_entry(item):
+def build_custom_model_entry(item, rank, rank_width):
     model_id = item["id"]
     pricing = item.get("pricing", {}) or {}
     sale_percent = item["active_sale_percent"]
     per_request = pricing.get("per_request")
     input_price = pricing.get("input")
+    min_charge = pricing.get("min_charge_per_request")
     if per_request is not None and float(per_request) > 0:
         price_tag = f"{format_vnd_compact(per_request)}/req"
-    elif input_price is not None:
+    elif input_price is not None and float(input_price) > 0:
         price_tag = f"{format_vnd_compact(input_price)}/1M"
+    elif min_charge is not None and float(min_charge) > 0:
+        price_tag = f"{format_vnd_compact(min_charge)}/req"
     else:
         price_tag = "free"
-    if sale_percent > 0:
-        label = f"CKEY {model_id} [-{int(sale_percent)}% | {price_tag}]"
-    else:
-        label = f"CKEY {model_id} [{price_tag}]"
+    rank_text = f"{rank:0{rank_width}d}"
+    sale_text = f"-{int(sale_percent)}%" if sale_percent > 0 else "0%"
+    label = f"CKEY {rank_text} [{sale_text} | {price_tag}] {model_id}"
     raw_context = int(item.get("context") or 0)
     max_tokens = min(max(raw_context, 128000), 1000000) if raw_context > 0 else 128000
     catalog_info = item.get("catalog", {}) or {}
     raw_vision = catalog_info.get("supports_vision")
     supports_vision = bool(raw_vision) if raw_vision is not None else (item["family"] in ("claude", "gemini", "gpt"))
-    key_slug = "ckey-" + re.sub(r"[^a-zA-Z0-9._-]+", "-", model_id).strip("-")
+    key_slug = f"ckey-{rank_text}-" + re.sub(r"[^a-zA-Z0-9._-]+", "-", model_id).strip("-")
     return key_slug, {
         "modelName": f"gemini-api://{model_id}",
         "label": label,
@@ -335,8 +352,9 @@ def build_settings_payload(selected_models, base_settings_path):
             base = {}
     custom_models = {}
     default_label = ""
-    for item in selected_models:
-        key_slug, model_entry = build_custom_model_entry(item)
+    rank_width = max(2, len(str(len(selected_models))))
+    for rank, item in enumerate(selected_models, 1):
+        key_slug, model_entry = build_custom_model_entry(item, rank, rank_width)
         custom_models[key_slug] = model_entry
         if not default_label and item["family"] == "claude":
             default_label = model_entry["label"]
@@ -386,16 +404,23 @@ def is_cache_fresh(cache_path, max_age_seconds, now_ts):
 def render_deals_table(selected_models, now_ts):
     lines = [
         "CKEY Active Deals & Curated Models for agy-ckey",
-        "Model | Sale | Price | CacheRead | Success/Uptime | p50/p95 | Remaining",
-        "--- | --- | --- | --- | --- | --- | ---",
+        "# | Model | Sale | Price | CacheRead | Success/Uptime | p50/p95 | Remaining",
+        "--- | --- | --- | --- | --- | --- | --- | ---",
     ]
-    for item in selected_models:
+    for rank, item in enumerate(selected_models, 1):
         pricing = item.get("pricing", {}) or {}
         sale = f"-{int(item['active_sale_percent'])}%" if item["active_sale_percent"] > 0 else "0%"
-        if pricing.get("per_request") is not None:
-            price = f"{format_vnd_compact(pricing['per_request'])}/req"
+        per_request = pricing.get("per_request")
+        input_price = pricing.get("input")
+        min_charge = pricing.get("min_charge_per_request")
+        if per_request is not None and float(per_request) > 0:
+            price = f"{format_vnd_compact(per_request)}/req"
+        elif input_price is not None and float(input_price) > 0:
+            price = f"{format_vnd_compact(input_price)}/{format_vnd_compact(pricing.get('output', 0))}"
+        elif min_charge is not None and float(min_charge) > 0:
+            price = f"{format_vnd_compact(min_charge)}/req"
         else:
-            price = f"{format_vnd_compact(pricing.get('input', 0))}/{format_vnd_compact(pricing.get('output', 0))}"
+            price = "free"
         cache_read = format_vnd_compact(pricing["cache_read"]) if pricing.get("cache_read") is not None else "-"
         cat = item.get("catalog", {}) or {}
         succ = f"{cat['success_rate']:.1f}%" if cat.get("success_rate") is not None else "-"
@@ -403,7 +428,7 @@ def render_deals_table(selected_models, now_ts):
         cap = item.get("capacity", {}) or {}
         lat = f"{int(cap['p50_latency_ms'])}/{int(cap['p95_latency_ms'])}ms" if cap.get("p50_latency_ms") else "-"
         rem = format_remaining_time(pricing.get("sale_ends_at"), now_ts) if item["active_sale_percent"] > 0 else "-"
-        lines.append(f"{item['id']} | {sale} | {price} | {cache_read} | {succ}/{up} | {lat} | {rem}")
+        lines.append(f"{rank} | {item['id']} | {sale} | {price} | {cache_read} | {succ}/{up} | {lat} | {rem}")
     return "\n".join(lines)
 def write_survey_report(report_path, cache_data, now_ts):
     utc_str = datetime.datetime.fromtimestamp(now_ts, tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -427,18 +452,25 @@ def write_survey_report(report_path, cache_data, now_ts):
         "  - `https://ckey.vn/ajax/provider-capacity?model=<slug>` (do tre `p50`/`p95`, `peak_rps_1s` 7 ngay)",
         "  - `wss://ckey.vn/ws/live` (live map WebSocket)",
         "",
-        "## 2. Cac Model Da Tu dong Dien vao `agy-ckey`",
+        "## 2. Cac Model Da Tu dong Dien vao `agy-ckey` (Xep theo Uu dai Giam dan)",
         "",
-        "| Model | Giam gia | Gia (VND) | Cache doc | Success / Uptime | Latency p50 / p95 | Het han uu dai |",
-        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        "| Hang | Model | Giam gia | Gia (VND) | Cache doc | Success / Uptime | Latency p50 / p95 | Het han uu dai |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
-    for item in selected_models:
+    for rank, item in enumerate(selected_models, 1):
         pricing = item.get("pricing", {}) or {}
         sale = f"-{int(item['active_sale_percent'])}%" if item["active_sale_percent"] > 0 else "0%"
-        if pricing.get("per_request") is not None:
-            price = f"{format_vnd_compact(pricing['per_request'])} / req"
+        per_request = pricing.get("per_request")
+        input_price = pricing.get("input")
+        min_charge = pricing.get("min_charge_per_request")
+        if per_request is not None and float(per_request) > 0:
+            price = f"{format_vnd_compact(per_request)} / req"
+        elif input_price is not None and float(input_price) > 0:
+            price = f"{format_vnd_compact(input_price)} / {format_vnd_compact(pricing.get('output', 0))} per 1M"
+        elif min_charge is not None and float(min_charge) > 0:
+            price = f"{format_vnd_compact(min_charge)} / req"
         else:
-            price = f"{format_vnd_compact(pricing.get('input', 0))} / {format_vnd_compact(pricing.get('output', 0))} per 1M"
+            price = "free"
         cache_read = f"{format_vnd_compact(pricing['cache_read'])} / 1M" if pricing.get("cache_read") is not None else "-"
         cat = item.get("catalog", {}) or {}
         succ = f"{cat['success_rate']:.1f}%" if cat.get("success_rate") is not None else "-"
@@ -446,7 +478,7 @@ def write_survey_report(report_path, cache_data, now_ts):
         cap = item.get("capacity", {}) or {}
         lat = f"{int(cap['p50_latency_ms'])}ms / {int(cap['p95_latency_ms'])}ms" if cap.get("p50_latency_ms") else "-"
         rem = format_remaining_time(pricing.get("sale_ends_at"), now_ts) if item["active_sale_percent"] > 0 else "-"
-        lines.append(f"| `{item['id']}` | {sale} | {price} | {cache_read} | {succ} / {up} | {lat} | {rem} |")
+        lines.append(f"| {rank} | `{item['id']}` | {sale} | {price} | {cache_read} | {succ} / {up} | {lat} | {rem} |")
     lines.extend([
         "",
         "## 3. Top Bang xep hang 24h (`ckey.vn/leaderboard`)",
@@ -496,7 +528,7 @@ def main():
         return 0
     api_key = resolve_api_key(args.env_file)
     if not api_key:
-        print("ERROR: CKEY_API_KEY is missing. Set it in env or /root/.config/agy-ckey-proxy/env.", file=sys.stderr)
+        print(f"ERROR: CKEY_API_KEY is missing. Set it in env or {args.env_file}.", file=sys.stderr)
         return 1
     try:
         v1_payload = http_get_json(CKEY_API_MODELS_URL, headers={"Authorization": f"Bearer {api_key}"}, timeout_seconds=25)
@@ -533,7 +565,7 @@ def main():
         }
         entry["score"] = score_candidate(entry, now_ts)
         candidates.append(entry)
-    candidates.sort(key=lambda item: item["score"], reverse=True)
+    candidates.sort(key=discount_sort_key)
     selected_models = select_curated_models(candidates, max(1, args.limit))
     capacity_map = fetch_capacity_for_models([item["id"] for item in selected_models])
     for item in selected_models:

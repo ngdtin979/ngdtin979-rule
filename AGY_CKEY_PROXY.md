@@ -34,7 +34,7 @@ AGY_CKEY_PROXY_PORT="18789"
 
 ## 3. Cac Tep Thuc thi (Nguon chuan tai `~/.config/ngdtin979-rule/scripts/`)
 
-- `~/.local/share/agy-ckey-proxy/ckey_deals_filler.py`: Tu dong quet `https://api.xah.io/v1/models`, `https://ckey.vn/ajax/llm-api-public-catalog`, `https://ckey.vn/ajax/llm-api-public-leaderboard`, `https://ckey.vn/ajax/provider-capacity`, loc bo model khong ho tro `gemini`/tool calling hoac chua tu khoa `uncensored`/`-jb`, cham diem uu dai + do on dinh + gia, dien toi da 14 model vao `~/.config/agy-ckey-proxy/settings.json` va xuat bao cao Markdown.
+- `~/.local/share/agy-ckey-proxy/ckey_deals_filler.py`: Tu dong quet `https://api.xah.io/v1/models`, `https://ckey.vn/ajax/llm-api-public-catalog`, `https://ckey.vn/ajax/llm-api-public-leaderboard`, `https://ckey.vn/ajax/provider-capacity`, loc bo model khong ho tro `gemini`/tool calling hoac chua tu khoa `uncensored`/`-jb`, cham diem uu dai + do on dinh + gia, xep thu tu theo muc uu dai giam dan (tu lon den be) voi tien to thu hang (`CKEY 01 [-90% | ...] ...`) de `/model` hien thi uu dai cao nhat o dau, dien toi da 14 model vao `~/.config/agy-ckey-proxy/settings.json` va xuat bao cao Markdown.
 - `~/.local/share/agy-ckey-proxy/agy_ckey_proxy.py`: Proxy chuan hoa HTTP/1.1 chunked SSE chay tren `127.0.0.1:18789`.
 - `~/.local/bin/agy-ckey`: Wrapper di dong (`$HOME`) khoi dong `/model` tuc thi (lam moi uu dai ngam khi `settings.json` da ton tai), mac dinh them `--dangerously-skip-permissions`, ho tro lenh `run`, va tu dong bat/tat proxy noi bo.
 - `/data/data/com.termux/files/home/bin/agy-ckey`: (Chi tren Android Termux) Cau noi Termux -> Ubuntu PRoot.
@@ -57,7 +57,7 @@ sh /sdcard/ngdtin979-rule/agy_ckey_ctl.sh status
 - **Zero-Proxy (`TOOL_FORMATTER_TYPE_XML`):** Co the tro thang `GOOGLE_GEMINI_BASE_URL="https://api.xah.io"` va `GEMINI_API_KEY=<CKEY_KEY>` khong can `agy_ckey_proxy.py`, nhung mat tu dong cap nhat uu dai live (danh sach `customModelsConfig` tinh), mat `/stats`, va cham/de timeout hon khi goi nhieu tool lien tiep.
 
 Kiem chung da dat thuc te:
-- `agy-ckey sync` dien 14 model uu dai (mac dinh `CKEY sypham98/claude-opus-5 [-30% | 605.1d/1M]`).
+- `agy-ckey sync` dien 14 model uu dai xep tu lon den be (mac dinh `CKEY 07 [-30% | 605.1d/1M] sypham98/claude-opus-5`).
 - `sh /sdcard/ngdtin979-rule/agy_ckey_ctl.sh run ...` tu dong bo qua hoi quyen (`AUTO_SKIP_OK_303`, `EXIT 0`).
 - `sypham98/claude-opus-5` goi `read_file` thanh cong (`EXIT 0`).
 - `dungcsnd113/deepseek-v4.1-flash-1214` goi `write_file` + `run_command` thanh cong (`EXIT 0`, prompt caching hoat dong).
