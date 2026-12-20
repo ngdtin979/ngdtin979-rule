@@ -21,9 +21,9 @@ Tai lieu nay huong dan thiet lap **Antigravity CLI (`agy`)** ket noi truc tiep v
   - `"toolFormatterType": "TOOL_FORMATTER_TYPE_NONE"`
   - `GOOGLE_GEMINI_BASE_URL="http://127.0.0.1:18789"`, `GEMINI_API_KEY="proxy-managed"`.
 
-## 2. Luu API Key An toan (`chmod 600`)
+## 2. Luu & Quan ly API Key An toan (`chmod 600` & `/ckey-api`)
 
-Tao `~/.config/agy-ckey-proxy/env` (`chmod 700` thu muc, `chmod 600` tep, 0 dong trang):
+Dung lenh `/ckey-api <sk-...>` ngay trong `agy` (qua global skill `~/.gemini/config/skills/ckey-api/SKILL.md`) hoac `agy-ckey set-key` ngoai terminal (nhap an, tu dong ghi `~/.config/agy-ckey-proxy/env` voi `chmod 700` thu muc, `chmod 600` tep, 0 dong trang, va dong bo uu dai):
 
 ```bash
 CKEY_API_KEY="sk-YOUR_CKEY_API_KEY"
@@ -31,6 +31,9 @@ CKEY_UPSTREAM_BASE="https://api.xah.io"
 AGY_CKEY_PROXY_HOST="127.0.0.1"
 AGY_CKEY_PROXY_PORT="18789"
 ```
+
+- Kiem tra trang thai key: `/ckey-api status` hoac `agy-ckey key-status`.
+- Xoa key: `/ckey-api clear` hoac `agy-ckey clear-key`.
 
 ## 3. Cac Tep Thuc thi (Nguon chuan tai `~/.config/ngdtin979-rule/scripts/`)
 
@@ -43,6 +46,8 @@ AGY_CKEY_PROXY_PORT="18789"
 ## 4. Lenh Su dung & Kiem chung
 
 ```bash
+agy-ckey set-key
+agy-ckey key-status
 agy-ckey sync
 agy-ckey models
 agy-ckey

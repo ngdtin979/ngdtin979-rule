@@ -12,7 +12,7 @@ Antigravity tự động nạp Root Rules từ hệ thống tệp theo giới h�
 - **`~/.gemini/AGENTS.md`** (`always_on`, không cần YAML frontmatter): chép từ `~/.config/ngdtin979-rule/AGENTS.md`, giữ kích thước `<= 23.500` byte để Antigravity luôn nạp đủ 100% không bị cắt đuôi.
 - **`~/.gemini/config/rules/*.md`** (`model_decision`): chỉ chép các tệp hướng dẫn Antigravity đang dùng có YAML frontmatter hợp lệ (`trigger: model_decision` và `description`), gồm `ANTIGRAVITY_SETUP.md`, `AGY_CKEY_PROXY.md`, `MEMORY_TEMPLATE.md`. Antigravity chỉ chèn mục lục mô tả vào prompt nền và đọc toàn văn khi tác vụ cần tới, giữ sạch ngân sách ngữ cảnh. Tuyệt đối không đặt tệp thiếu frontmatter `trigger` vào `~/.gemini/config/rules/` vì Antigravity sẽ âm thầm bỏ qua.
 - **Không cần cấu hình rule thủ công cho từng dự án:** Root Rules tại `~/.gemini/` áp dụng trực tiếp cho mọi workspace. Xóa `~/.gemini/GEMINI.md` cũ nếu trùng nội dung với `~/.gemini/AGENTS.md`.
-- Không dùng cú pháp `@...` nhúng nội tuyến `./MEMORY.md` vào quy tắc để `MEMORY.md` chỉ được đọc theo nhu cầu đầu phiên.
+- **`~/.gemini/config/skills/ckey-api/SKILL.md`**: global skill tự động đăng ký lệnh `/ckey-api` trong `agy` để cấu hình, kiểm tra hoặc xóa CKEY API key mà không cần hỏi thủ công khi bootstrap.
 
 ## 2. Tối ưu `~/.gemini/antigravity-cli/settings.json`
 
@@ -46,5 +46,5 @@ Lưu ý cấu hình thực tế:
 
 Antigravity CLI (`agy 1.6.1`) co the dung truc tiep API key CKEY (`https://api.xah.io`) qua proxy chuan hoa noi bo `127.0.0.1:18789` va bo tu dong dien uu dai (`AGY_CKEY_PROXY.md`) ma khong lam mat dang nhap Google Account goc:
 - Giu nguyen `~/.gemini/antigravity-cli/settings.json` cho tai khoan Google.
-- Dung lenh `agy-ckey` (cau hinh tach biet tai `/root/.config/agy-ckey-proxy/settings.json`, key luu `chmod 600` tai `/root/.config/agy-ckey-proxy/env`).
+- Dung lenh `agy-ckey` (cau hinh tach biet tai `~/.config/agy-ckey-proxy/settings.json`, key luu `chmod 600` tai `~/.config/agy-ckey-proxy/env` qua `/ckey-api <sk-...>` hoac `agy-ckey set-key`).
 - Chay `agy-ckey sync` de tu dong quet uu dai live tu `api.xah.io/v1/models` + `ckey.vn` va dien danh sach model vao `agy-ckey`.
