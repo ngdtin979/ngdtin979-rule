@@ -50,6 +50,7 @@ STATS = {
     "requests_error": 0,
     "requests_retried": 0,
     "rate_limit_waits": 0,
+    "sse_comments_filtered": 0,
     "total_cost_vnd": 0.0,
     "cached_tokens_total": 0,
     "prompt_tokens_total": 0,
@@ -788,28 +789,55 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         try:
             self.close_connection = True
             if is_stream:
+                content_type = response.headers.get("Content-Type", "text/event-stream")
+                lowered_content_type = content_type.lower()
+                is_sse_stream = ("text/event-stream" in lowered_content_type) or ("alt=sse" in clean_path.lower() and "application/json" not in lowered_content_type)
                 self.send_response(response.status)
-                self.send_header("Content-Type", response.headers.get("Content-Type", "text/event-stream"))
+                self.send_header("Content-Type", content_type)
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Transfer-Encoding", "chunked")
                 self.send_header("Connection", "close")
                 self.end_headers()
                 last_usage = None
+                pending_event_data = False
+                filtered_comments = 0
                 while True:
                     line = response.readline()
                     if not line:
                         break
-                    if line.startswith(b"data: "):
-                        try:
-                            chunk_obj = json.loads(line[6:].decode("utf-8", "replace"))
-                            if isinstance(chunk_obj, dict) and "usageMetadata" in chunk_obj:
-                                last_usage = chunk_obj["usageMetadata"]
-                        except Exception:
-                            pass
+                    if is_sse_stream:
+                        stripped = line.strip()
+                        if not stripped:
+                            if not pending_event_data:
+                                continue
+                            pending_event_data = False
+                        elif stripped.startswith(b"data:"):
+                            data_payload = stripped[5:].strip()
+                            if not data_payload or data_payload == b"[DONE]":
+                                filtered_comments += 1
+                                continue
+                            pending_event_data = True
+                            try:
+                                chunk_obj = json.loads(data_payload.decode("utf-8", "replace"))
+                                if isinstance(chunk_obj, dict) and "usageMetadata" in chunk_obj:
+                                    last_usage = chunk_obj["usageMetadata"]
+                            except Exception:
+                                pass
+                        else:
+                            filtered_comments += 1
+                            continue
+                        if not line.endswith(b"\n"):
+                            line = line + b"\n"
                     self.wfile.write(f"{len(line):x}\r\n".encode("ascii") + line + b"\r\n")
+                    self.wfile.flush()
+                if is_sse_stream and pending_event_data:
+                    self.wfile.write(b"2\r\n\r\n\r\n")
                     self.wfile.flush()
                 self.wfile.write(b"0\r\n\r\n")
                 self.wfile.flush()
+                if filtered_comments:
+                    with STATS_LOCK:
+                        STATS["sse_comments_filtered"] += filtered_comments
                 if last_usage:
                     record_usage(served_model or model_name, last_usage)
             else:
