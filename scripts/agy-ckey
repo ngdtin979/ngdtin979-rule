@@ -27,6 +27,11 @@ CALLER_PROXY_HOST="${AGY_CKEY_PROXY_HOST:-}"
 CALLER_PROXY_PORT="${AGY_CKEY_PROXY_PORT:-}"
 CALLER_MAX_CONTEXT="${AGY_CKEY_MAX_CONTEXT:-}"
 CALLER_UPSTREAM_TIMEOUT="${AGY_CKEY_UPSTREAM_TIMEOUT:-}"
+CALLER_FAILOVER="${AGY_CKEY_FAILOVER:-}"
+CALLER_COOLDOWN_SECONDS="${AGY_CKEY_COOLDOWN_SECONDS:-}"
+CALLER_MAX_RETRY_WAIT="${AGY_CKEY_MAX_RETRY_WAIT:-}"
+CALLER_MIN_INTERVAL_MS="${AGY_CKEY_MIN_INTERVAL_MS:-}"
+CALLER_FALLBACK_MODELS="${AGY_CKEY_FALLBACK_MODELS:-}"
 CALLER_LITE_MODEL="${AGY_CKEY_LITE_MODEL:-}"
 CALLER_FLASH_MODEL="${AGY_CKEY_FLASH_MODEL:-}"
 CALLER_PRO_MODEL="${AGY_CKEY_PRO_MODEL:-}"
@@ -41,6 +46,11 @@ fi
 [ -n "${CALLER_PROXY_PORT}" ] && AGY_CKEY_PROXY_PORT="${CALLER_PROXY_PORT}"
 [ -n "${CALLER_MAX_CONTEXT}" ] && AGY_CKEY_MAX_CONTEXT="${CALLER_MAX_CONTEXT}"
 [ -n "${CALLER_UPSTREAM_TIMEOUT}" ] && AGY_CKEY_UPSTREAM_TIMEOUT="${CALLER_UPSTREAM_TIMEOUT}"
+[ -n "${CALLER_FAILOVER}" ] && AGY_CKEY_FAILOVER="${CALLER_FAILOVER}"
+[ -n "${CALLER_COOLDOWN_SECONDS}" ] && AGY_CKEY_COOLDOWN_SECONDS="${CALLER_COOLDOWN_SECONDS}"
+[ -n "${CALLER_MAX_RETRY_WAIT}" ] && AGY_CKEY_MAX_RETRY_WAIT="${CALLER_MAX_RETRY_WAIT}"
+[ -n "${CALLER_MIN_INTERVAL_MS}" ] && AGY_CKEY_MIN_INTERVAL_MS="${CALLER_MIN_INTERVAL_MS}"
+[ -n "${CALLER_FALLBACK_MODELS}" ] && AGY_CKEY_FALLBACK_MODELS="${CALLER_FALLBACK_MODELS}"
 [ -n "${CALLER_LITE_MODEL}" ] && AGY_CKEY_LITE_MODEL="${CALLER_LITE_MODEL}"
 [ -n "${CALLER_FLASH_MODEL}" ] && AGY_CKEY_FLASH_MODEL="${CALLER_FLASH_MODEL}"
 [ -n "${CALLER_PRO_MODEL}" ] && AGY_CKEY_PRO_MODEL="${CALLER_PRO_MODEL}"
@@ -53,6 +63,11 @@ export AGY_CKEY_PROXY_PORT="${PROXY_PORT}"
 [ -n "${CKEY_UPSTREAM_BASE:-}" ] && export CKEY_UPSTREAM_BASE
 [ -n "${AGY_CKEY_MAX_CONTEXT:-}" ] && export AGY_CKEY_MAX_CONTEXT
 [ -n "${AGY_CKEY_UPSTREAM_TIMEOUT:-}" ] && export AGY_CKEY_UPSTREAM_TIMEOUT
+[ -n "${AGY_CKEY_FAILOVER:-}" ] && export AGY_CKEY_FAILOVER
+[ -n "${AGY_CKEY_COOLDOWN_SECONDS:-}" ] && export AGY_CKEY_COOLDOWN_SECONDS
+[ -n "${AGY_CKEY_MAX_RETRY_WAIT:-}" ] && export AGY_CKEY_MAX_RETRY_WAIT
+[ -n "${AGY_CKEY_MIN_INTERVAL_MS:-}" ] && export AGY_CKEY_MIN_INTERVAL_MS
+[ -n "${AGY_CKEY_FALLBACK_MODELS:-}" ] && export AGY_CKEY_FALLBACK_MODELS
 [ -n "${AGY_CKEY_LITE_MODEL:-}" ] && export AGY_CKEY_LITE_MODEL
 [ -n "${AGY_CKEY_FLASH_MODEL:-}" ] && export AGY_CKEY_FLASH_MODEL
 [ -n "${AGY_CKEY_PRO_MODEL:-}" ] && export AGY_CKEY_PRO_MODEL
@@ -72,6 +87,7 @@ is_proxy_healthy() {
 }
 count_remaining_sessions() {
   local count=0
+  local lease_pids=" "
   if [ -d "${SESSIONS_DIR}" ]; then
     local lease_file
     for lease_file in "${SESSIONS_DIR}"/*.pid; do
@@ -80,6 +96,7 @@ count_remaining_sessions() {
       lease_pid=$(cat "${lease_file}" 2>/dev/null || true)
       if [ -n "${lease_pid}" ] && kill -0 "${lease_pid}" 2>/dev/null; then
         count=$((count + 1))
+        lease_pids="${lease_pids}${lease_pid} "
       else
         rm -f "${lease_file}" 2>/dev/null || true
       fi
@@ -87,7 +104,14 @@ count_remaining_sessions() {
   fi
   if [ "${PROXY_PORT}" = "18789" ]; then
     local legacy_count
-    legacy_count=$(ps -eo pid=,args= 2>/dev/null | awk -v sf="${SETTINGS_FILE}" -v self="$$" '$1 != self && index($0, "--settings " sf) > 0 {c++} END {print c+0}')
+    legacy_count=$(ps -eo pid=,ppid=,args= 2>/dev/null | awk -v sf="${SETTINGS_FILE}" -v self="$$" -v leases="${lease_pids}" '
+      $1 != self && index($0, "--settings " sf) > 0 {
+        if (index(leases, " " $1 " ") == 0 && index(leases, " " $2 " ") == 0) {
+          c++
+        }
+      }
+      END {print c+0}
+    ')
     count=$((count + legacy_count))
   fi
   echo "${count}"
@@ -247,6 +271,11 @@ set_api_key() {
       "${input_key}" "${upstream_base}" "${proxy_host}" "${proxy_port}" >"${temp_env}"
     [ -n "${AGY_CKEY_MAX_CONTEXT:-}" ] && printf 'AGY_CKEY_MAX_CONTEXT="%s"\n' "${AGY_CKEY_MAX_CONTEXT}" >>"${temp_env}"
     [ -n "${AGY_CKEY_UPSTREAM_TIMEOUT:-}" ] && printf 'AGY_CKEY_UPSTREAM_TIMEOUT="%s"\n' "${AGY_CKEY_UPSTREAM_TIMEOUT}" >>"${temp_env}"
+    [ -n "${AGY_CKEY_FAILOVER:-}" ] && printf 'AGY_CKEY_FAILOVER="%s"\n' "${AGY_CKEY_FAILOVER}" >>"${temp_env}"
+    [ -n "${AGY_CKEY_COOLDOWN_SECONDS:-}" ] && printf 'AGY_CKEY_COOLDOWN_SECONDS="%s"\n' "${AGY_CKEY_COOLDOWN_SECONDS}" >>"${temp_env}"
+    [ -n "${AGY_CKEY_MAX_RETRY_WAIT:-}" ] && printf 'AGY_CKEY_MAX_RETRY_WAIT="%s"\n' "${AGY_CKEY_MAX_RETRY_WAIT}" >>"${temp_env}"
+    [ -n "${AGY_CKEY_MIN_INTERVAL_MS:-}" ] && printf 'AGY_CKEY_MIN_INTERVAL_MS="%s"\n' "${AGY_CKEY_MIN_INTERVAL_MS}" >>"${temp_env}"
+    [ -n "${AGY_CKEY_FALLBACK_MODELS:-}" ] && printf 'AGY_CKEY_FALLBACK_MODELS="%s"\n' "${AGY_CKEY_FALLBACK_MODELS}" >>"${temp_env}"
     [ -n "${AGY_CKEY_LITE_MODEL:-}" ] && printf 'AGY_CKEY_LITE_MODEL="%s"\n' "${AGY_CKEY_LITE_MODEL}" >>"${temp_env}"
     [ -n "${AGY_CKEY_FLASH_MODEL:-}" ] && printf 'AGY_CKEY_FLASH_MODEL="%s"\n' "${AGY_CKEY_FLASH_MODEL}" >>"${temp_env}"
     [ -n "${AGY_CKEY_PRO_MODEL:-}" ] && printf 'AGY_CKEY_PRO_MODEL="%s"\n' "${AGY_CKEY_PRO_MODEL}" >>"${temp_env}"

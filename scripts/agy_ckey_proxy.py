@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
+import email.utils
 import http.server
 import json
 import os
+import random
 import re
 import signal
 import socket
@@ -17,8 +19,13 @@ DEFAULT_UPSTREAM_BASE = "https://api.xah.io"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18789
 DEFAULT_UPSTREAM_TIMEOUT = 300
+DEFAULT_COOLDOWN_SECONDS = 60
+DEFAULT_MAX_RETRY_WAIT = 45
+DEFAULT_MIN_INTERVAL_MS = 0
+MAX_FAILOVER_CANDIDATES = 4
 RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
-RETRY_BACKOFF_SECONDS = (1.5, 3.5)
+TRANSIENT_BACKOFF_SECONDS = (1.5, 3.5)
+RATE_LIMIT_BACKOFF_SECONDS = (4.0, 10.0, 20.0)
 MAX_RECENT_ERRORS = 20
 FALLBACK_LITE_MODEL = "dungcsnd113/deepseek-v4.1-flash-1214"
 FALLBACK_PRO_MODEL = "sypham98/claude-opus-5"
@@ -39,22 +46,52 @@ STATS = {
     "requests_ok": 0,
     "requests_error": 0,
     "requests_retried": 0,
+    "rate_limit_waits": 0,
     "total_cost_vnd": 0.0,
     "cached_tokens_total": 0,
     "prompt_tokens_total": 0,
     "output_tokens_total": 0,
     "by_model": {},
     "alias_routes": {},
+    "failover_routes": {},
     "last_error": "",
     "recent_errors": [],
 }
-ALIAS_CACHE_LOCK = threading.Lock()
-ALIAS_CACHE = {
+CATALOG_CACHE_LOCK = threading.Lock()
+CATALOG_CACHE = {
     "mtime": -1.0,
     "lite": FALLBACK_LITE_MODEL,
     "flash": FALLBACK_LITE_MODEL,
     "pro": FALLBACK_PRO_MODEL,
+    "selected_models": [],
+    "active_deals": [],
 }
+COOLDOWN_LOCK = threading.Lock()
+MODEL_COOLDOWNS = {}
+PACING_LOCK = threading.Lock()
+MODEL_LAST_REQUEST = {}
+def parse_bool_flag(raw_value, default_value):
+    text = str(raw_value or "").strip().lower()
+    if not text:
+        return default_value
+    if text in ("0", "false", "no", "off"):
+        return False
+    if text in ("1", "true", "yes", "on"):
+        return True
+    return default_value
+def parse_clamped_int(raw_value, default_value, min_value, max_value):
+    try:
+        parsed = int(str(raw_value or "").strip())
+    except ValueError:
+        return default_value
+    return min(max(parsed, min_value), max_value)
+def parse_model_list(raw_value):
+    result = []
+    for token in str(raw_value or "").split(","):
+        cleaned = token.strip()
+        if cleaned and cleaned not in result:
+            result.append(cleaned)
+    return result
 def load_env_file(env_path):
     values = {}
     if not os.path.isfile(env_path):
@@ -71,45 +108,62 @@ def load_env_file(env_path):
                 value = value[1:-1]
             values[key] = value
     return values
+def resolve_setting(name, file_values, default_value=""):
+    env_value = os.environ.get(name, "").strip()
+    if env_value:
+        return env_value
+    file_value = file_values.get(name, "").strip()
+    if file_value:
+        return file_value
+    return default_value
 def resolve_config():
     file_values = load_env_file(DEFAULT_ENV_PATH)
-    api_key = os.environ.get("CKEY_API_KEY", "").strip() or file_values.get("CKEY_API_KEY", "").strip()
-    upstream = os.environ.get("CKEY_UPSTREAM_BASE", "").strip() or file_values.get("CKEY_UPSTREAM_BASE", "").strip() or DEFAULT_UPSTREAM_BASE
-    host = os.environ.get("AGY_CKEY_PROXY_HOST", "").strip() or file_values.get("AGY_CKEY_PROXY_HOST", "").strip() or DEFAULT_HOST
-    port_str = os.environ.get("AGY_CKEY_PROXY_PORT", "").strip() or file_values.get("AGY_CKEY_PROXY_PORT", "").strip() or str(DEFAULT_PORT)
-    timeout_str = os.environ.get("AGY_CKEY_UPSTREAM_TIMEOUT", "").strip() or file_values.get("AGY_CKEY_UPSTREAM_TIMEOUT", "").strip() or str(DEFAULT_UPSTREAM_TIMEOUT)
-    try:
-        upstream_timeout = max(30, int(timeout_str))
-    except ValueError:
-        upstream_timeout = DEFAULT_UPSTREAM_TIMEOUT
-    lite_model = os.environ.get("AGY_CKEY_LITE_MODEL", "").strip() or file_values.get("AGY_CKEY_LITE_MODEL", "").strip()
-    flash_model = os.environ.get("AGY_CKEY_FLASH_MODEL", "").strip() or file_values.get("AGY_CKEY_FLASH_MODEL", "").strip()
-    pro_model = os.environ.get("AGY_CKEY_PRO_MODEL", "").strip() or file_values.get("AGY_CKEY_PRO_MODEL", "").strip()
+    api_key = resolve_setting("CKEY_API_KEY", file_values)
+    upstream = resolve_setting("CKEY_UPSTREAM_BASE", file_values, DEFAULT_UPSTREAM_BASE)
+    host = resolve_setting("AGY_CKEY_PROXY_HOST", file_values, DEFAULT_HOST)
+    port = parse_clamped_int(resolve_setting("AGY_CKEY_PROXY_PORT", file_values, str(DEFAULT_PORT)), DEFAULT_PORT, 1024, 65535)
+    upstream_timeout = parse_clamped_int(resolve_setting("AGY_CKEY_UPSTREAM_TIMEOUT", file_values, str(DEFAULT_UPSTREAM_TIMEOUT)), DEFAULT_UPSTREAM_TIMEOUT, 30, 900)
+    failover_enabled = parse_bool_flag(resolve_setting("AGY_CKEY_FAILOVER", file_values, "1"), True)
+    cooldown_seconds = parse_clamped_int(resolve_setting("AGY_CKEY_COOLDOWN_SECONDS", file_values, str(DEFAULT_COOLDOWN_SECONDS)), DEFAULT_COOLDOWN_SECONDS, 5, 300)
+    max_retry_wait = parse_clamped_int(resolve_setting("AGY_CKEY_MAX_RETRY_WAIT", file_values, str(DEFAULT_MAX_RETRY_WAIT)), DEFAULT_MAX_RETRY_WAIT, 5, 120)
+    min_interval_ms = parse_clamped_int(resolve_setting("AGY_CKEY_MIN_INTERVAL_MS", file_values, str(DEFAULT_MIN_INTERVAL_MS)), DEFAULT_MIN_INTERVAL_MS, 0, 10000)
+    fallback_models = parse_model_list(resolve_setting("AGY_CKEY_FALLBACK_MODELS", file_values))
+    lite_model = resolve_setting("AGY_CKEY_LITE_MODEL", file_values)
+    flash_model = resolve_setting("AGY_CKEY_FLASH_MODEL", file_values)
+    pro_model = resolve_setting("AGY_CKEY_PRO_MODEL", file_values)
     return {
         "api_key": api_key,
         "upstream_base": upstream.rstrip("/"),
         "host": host,
-        "port": int(port_str),
+        "port": port,
         "upstream_timeout": upstream_timeout,
+        "failover_enabled": failover_enabled,
+        "cooldown_seconds": cooldown_seconds,
+        "max_retry_wait": max_retry_wait,
+        "min_interval_ms": min_interval_ms,
+        "fallback_models": fallback_models,
         "lite_model": lite_model,
         "flash_model": flash_model,
         "pro_model": pro_model,
     }
-def load_cached_aliases():
-    with ALIAS_CACHE_LOCK:
+def load_catalog_snapshot():
+    with CATALOG_CACHE_LOCK:
         try:
             mtime = os.path.getmtime(DEFAULT_CACHE_PATH)
         except OSError:
-            return dict(ALIAS_CACHE)
-        if mtime == ALIAS_CACHE["mtime"]:
-            return dict(ALIAS_CACHE)
+            return dict(CATALOG_CACHE)
+        if mtime == CATALOG_CACHE["mtime"]:
+            return dict(CATALOG_CACHE)
         flash_candidate = ""
         pro_candidate = ""
+        selected_models = []
+        active_deals = []
         try:
             with open(DEFAULT_CACHE_PATH, "r", encoding="utf-8") as handle:
                 cache = json.load(handle)
-            selected = cache.get("selected_models", []) or []
-            for item in selected:
+            selected_models = cache.get("selected_models", []) or []
+            active_deals = cache.get("active_deals", []) or []
+            for item in selected_models:
                 model_id = str(item.get("id") or "").strip()
                 family = str(item.get("family") or "").strip().lower()
                 if not model_id:
@@ -120,17 +174,19 @@ def load_cached_aliases():
                     pro_candidate = model_id
                 if flash_candidate and pro_candidate:
                     break
-            if not flash_candidate and selected:
-                flash_candidate = str(selected[0].get("id") or "").strip()
-            if not pro_candidate and selected:
-                pro_candidate = str(selected[0].get("id") or "").strip()
+            if not flash_candidate and selected_models:
+                flash_candidate = str(selected_models[0].get("id") or "").strip()
+            if not pro_candidate and selected_models:
+                pro_candidate = str(selected_models[0].get("id") or "").strip()
         except Exception:
             pass
-        ALIAS_CACHE["mtime"] = mtime
-        ALIAS_CACHE["lite"] = flash_candidate or FALLBACK_LITE_MODEL
-        ALIAS_CACHE["flash"] = flash_candidate or FALLBACK_LITE_MODEL
-        ALIAS_CACHE["pro"] = pro_candidate or FALLBACK_PRO_MODEL
-        return dict(ALIAS_CACHE)
+        CATALOG_CACHE["mtime"] = mtime
+        CATALOG_CACHE["lite"] = flash_candidate or FALLBACK_LITE_MODEL
+        CATALOG_CACHE["flash"] = flash_candidate or FALLBACK_LITE_MODEL
+        CATALOG_CACHE["pro"] = pro_candidate or FALLBACK_PRO_MODEL
+        CATALOG_CACHE["selected_models"] = selected_models
+        CATALOG_CACHE["active_deals"] = active_deals
+        return dict(CATALOG_CACHE)
 def resolve_alias_for_tier(tier, server):
     if tier == "lite":
         explicit = server.lite_model or server.flash_model
@@ -140,7 +196,7 @@ def resolve_alias_for_tier(tier, server):
         explicit = server.pro_model
     if explicit:
         return explicit
-    return load_cached_aliases().get(tier, FALLBACK_PRO_MODEL if tier == "pro" else FALLBACK_LITE_MODEL)
+    return load_catalog_snapshot().get(tier, FALLBACK_PRO_MODEL if tier == "pro" else FALLBACK_LITE_MODEL)
 def rewrite_bare_model_path(clean_path, server):
     match = re.match(r"^(/v1beta/models/)([^:?]+)(.*)$", clean_path)
     if not match:
@@ -157,6 +213,169 @@ def rewrite_bare_model_path(clean_path, server):
         tier = "pro"
     resolved_model = resolve_alias_for_tier(tier, server)
     return f"{prefix}{resolved_model}{suffix}", resolved_model, raw_model
+def replace_model_in_path(clean_path, new_model):
+    match = re.match(r"^(/v1beta/models/)([^:?]+)(.*)$", clean_path)
+    if not match:
+        return clean_path
+    return f"{match.group(1)}{new_model}{match.group(3)}"
+def split_model_parts(model_id):
+    if "/" in model_id:
+        provider_name, base_name = model_id.split("/", 1)
+        return provider_name, base_name
+    return "", model_id
+def infer_family_from_id(model_id):
+    lowered = model_id.lower()
+    for family in ("claude", "deepseek", "gemini", "gpt", "qwen", "glm", "kimi", "grok"):
+        if family in lowered:
+            return family
+    return "other"
+def is_price_safe_candidate(item, primary_family, primary_input_price):
+    pricing = item.get("pricing", {}) or {}
+    per_request = pricing.get("per_request")
+    input_price = pricing.get("input")
+    min_charge = pricing.get("min_charge_per_request")
+    if primary_family in ("deepseek", "glm", "gemini", "qwen"):
+        if per_request is not None and float(per_request) > 0:
+            return float(per_request) <= 25.0
+        if input_price is not None and float(input_price) > 0:
+            return float(input_price) <= 1000.0
+        if min_charge is not None and float(min_charge) > 0:
+            return float(min_charge) <= 25.0
+        return True
+    if per_request is not None and float(per_request) > 0:
+        return float(per_request) <= 60.0
+    if input_price is not None and float(input_price) > 0:
+        ceiling = max(2500.0, primary_input_price * 2.0) if primary_input_price > 0 else 2500.0
+        return float(input_price) <= ceiling
+    return True
+def candidate_cost_rank(item):
+    pricing = item.get("pricing", {}) or {}
+    per_request = pricing.get("per_request")
+    input_price = pricing.get("input")
+    min_charge = pricing.get("min_charge_per_request")
+    if per_request is not None and float(per_request) > 0:
+        return (0, float(per_request))
+    if input_price is not None and float(input_price) > 0:
+        return (1, float(input_price))
+    if min_charge is not None and float(min_charge) > 0:
+        return (0, float(min_charge))
+    return (0, 0.0)
+def build_failover_candidates(primary_model, server):
+    if not primary_model:
+        return []
+    candidates = [primary_model]
+    if not server.failover_enabled:
+        return candidates
+    for configured_model in server.fallback_models:
+        if configured_model not in candidates:
+            candidates.append(configured_model)
+        if len(candidates) >= MAX_FAILOVER_CANDIDATES:
+            return candidates
+    snapshot = load_catalog_snapshot()
+    selected_ids = {str(entry.get("id") or "").strip() for entry in snapshot.get("selected_models", [])}
+    pool_by_id = {}
+    for entry in snapshot.get("selected_models", []) + snapshot.get("active_deals", []):
+        entry_id = str(entry.get("id") or "").strip()
+        if entry_id and entry_id not in pool_by_id:
+            pool_by_id[entry_id] = entry
+    primary_entry = pool_by_id.get(primary_model, {})
+    primary_family = str(primary_entry.get("family") or infer_family_from_id(primary_model)).lower()
+    primary_pricing = primary_entry.get("pricing", {}) or {}
+    primary_input_price = float(primary_pricing.get("input") or 0.0)
+    _, primary_base = split_model_parts(primary_model)
+    same_base = []
+    same_family = []
+    for entry_id, entry in pool_by_id.items():
+        if entry_id in candidates:
+            continue
+        catalog_info = entry.get("catalog", {}) or {}
+        if catalog_info and (not catalog_info.get("supports_gemini", True) or not catalog_info.get("supports_tools", True)):
+            continue
+        if not is_price_safe_candidate(entry, primary_family, primary_input_price):
+            continue
+        _, candidate_base = split_model_parts(entry_id)
+        candidate_family = str(entry.get("family") or infer_family_from_id(entry_id)).lower()
+        if candidate_base == primary_base:
+            same_base.append(entry)
+        elif candidate_family == primary_family and entry_id in selected_ids:
+            same_family.append(entry)
+    same_base.sort(key=candidate_cost_rank)
+    same_family.sort(key=candidate_cost_rank)
+    for group in (same_base, same_family):
+        for entry in group:
+            entry_id = str(entry.get("id") or "").strip()
+            if entry_id and entry_id not in candidates:
+                candidates.append(entry_id)
+            if len(candidates) >= MAX_FAILOVER_CANDIDATES:
+                return candidates
+    return candidates
+def get_cooldown_remaining(model_name, now_ts=None):
+    current_ts = time.time() if now_ts is None else now_ts
+    with COOLDOWN_LOCK:
+        until_ts = MODEL_COOLDOWNS.get(model_name, 0.0)
+        if until_ts <= current_ts:
+            MODEL_COOLDOWNS.pop(model_name, None)
+            return 0.0
+        return until_ts - current_ts
+def set_model_cooldown(model_name, duration_seconds):
+    if not model_name or duration_seconds <= 0:
+        return
+    until_ts = time.time() + float(duration_seconds)
+    with COOLDOWN_LOCK:
+        existing = MODEL_COOLDOWNS.get(model_name, 0.0)
+        if until_ts > existing:
+            MODEL_COOLDOWNS[model_name] = until_ts
+def clear_model_cooldown(model_name):
+    if not model_name:
+        return
+    with COOLDOWN_LOCK:
+        MODEL_COOLDOWNS.pop(model_name, None)
+def get_active_cooldowns():
+    current_ts = time.time()
+    active = {}
+    with COOLDOWN_LOCK:
+        expired = []
+        for model_name, until_ts in MODEL_COOLDOWNS.items():
+            remaining = until_ts - current_ts
+            if remaining > 0.0:
+                active[model_name] = round(remaining, 1)
+            else:
+                expired.append(model_name)
+        for model_name in expired:
+            MODEL_COOLDOWNS.pop(model_name, None)
+    return active
+def pace_model_request(model_name, min_interval_ms):
+    if not model_name or min_interval_ms <= 0:
+        return
+    interval_seconds = float(min_interval_ms) / 1000.0
+    wait_seconds = 0.0
+    with PACING_LOCK:
+        now_ts = time.time()
+        last_ts = MODEL_LAST_REQUEST.get(model_name, 0.0)
+        scheduled_ts = max(now_ts, last_ts + interval_seconds)
+        wait_seconds = scheduled_ts - now_ts
+        MODEL_LAST_REQUEST[model_name] = scheduled_ts
+    if wait_seconds > 0.0:
+        time.sleep(wait_seconds)
+def parse_retry_after_header(headers):
+    if not headers:
+        return 0.0
+    raw_value = headers.get("Retry-After")
+    if not raw_value:
+        return 0.0
+    text = str(raw_value).strip()
+    try:
+        return min(120.0, max(0.0, float(text)))
+    except ValueError:
+        pass
+    try:
+        parsed_dt = email.utils.parsedate_to_datetime(text)
+        if parsed_dt is not None:
+            delta = parsed_dt.timestamp() - time.time()
+            return min(120.0, max(0.0, delta))
+    except Exception:
+        pass
+    return 0.0
 def sanitize_error_text(text):
     redacted = re.sub(r"sk-[A-Za-z0-9._-]+", "sk-REDACTED", str(text or ""))
     collapsed = re.sub(r"\s+", " ", redacted).strip()
@@ -177,6 +396,12 @@ def record_error(model_name, status_code, detail, original_model=""):
         if len(STATS["recent_errors"]) > MAX_RECENT_ERRORS:
             STATS["recent_errors"] = STATS["recent_errors"][-MAX_RECENT_ERRORS:]
     print(f"[agy-ckey-proxy] {timestamp} HTTP {status_code} model={model_name} orig={original_model or '-'} msg={message}", file=sys.stderr, flush=True)
+def record_failover_event(from_model, to_model, reason):
+    timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    route_key = f"{from_model} -> {to_model}"
+    with STATS_LOCK:
+        STATS["failover_routes"][route_key] = STATS["failover_routes"].get(route_key, 0) + 1
+    print(f"[agy-ckey-proxy] {timestamp} FAILOVER {route_key} reason={sanitize_error_text(reason)}", file=sys.stderr, flush=True)
 def sanitize_json_schema(node):
     if isinstance(node, list):
         return [sanitize_json_schema(item) for item in node]
@@ -279,6 +504,11 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 "upstream": self.server.upstream_base,
                 "port": self.server.server_port,
                 "upstream_timeout": self.server.upstream_timeout,
+                "failover_enabled": self.server.failover_enabled,
+                "cooldown_seconds": self.server.cooldown_seconds,
+                "max_retry_wait": self.server.max_retry_wait,
+                "min_interval_ms": self.server.min_interval_ms,
+                "active_cooldowns": get_active_cooldowns(),
                 "uptime_seconds": round(time.time() - START_TIME, 2),
                 "pid": os.getpid(),
                 "aliases": {
@@ -291,6 +521,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         if self.path == "/stats":
             with STATS_LOCK:
                 snapshot = json.loads(json.dumps(STATS))
+            snapshot["active_cooldowns"] = get_active_cooldowns()
             snapshot["uptime_seconds"] = round(time.time() - START_TIME, 2)
             self.send_json(200, snapshot)
             return
@@ -344,20 +575,12 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             record_error(model_name or "unknown", 400, f"Invalid JSON request: {err}", original_model)
             self.send_json(400, {"error": {"message": f"Invalid JSON: {err}"}})
             return
-        upstream_url = self.server.upstream_base + clean_path
         is_stream = ":streamGenerateContent" in clean_path
-        response, error_code, error_body = self.forward_request_with_retry(upstream_url, bearer_key, payload)
-        if response is None and error_code == 400:
-            err_text = error_body.decode("utf-8", "replace").lower()
-            if any(token in err_text for token in ("thinking", "thinkingconfig", "thinkingbudget")):
-                gen_cfg = payload.get("generationConfig")
-                if isinstance(gen_cfg, dict) and "thinkingConfig" in gen_cfg:
-                    gen_cfg.pop("thinkingConfig", None)
-                    response, error_code, error_body = self.forward_request_with_retry(upstream_url, bearer_key, payload)
+        response, error_code, error_body, served_model = self.forward_with_resilience(clean_path, model_name, bearer_key, payload)
         if response is None:
             with STATS_LOCK:
                 STATS["requests_error"] += 1
-            record_error(model_name or "unknown", error_code, error_body.decode("utf-8", "replace"), original_model)
+            record_error(served_model or model_name or "unknown", error_code, error_body.decode("utf-8", "replace"), original_model)
             self.close_connection = True
             self.send_response(error_code if error_code > 0 else 502)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -395,13 +618,13 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(b"0\r\n\r\n")
                 self.wfile.flush()
                 if last_usage:
-                    record_usage(model_name, last_usage)
+                    record_usage(served_model or model_name, last_usage)
             else:
                 body_bytes = response.read()
                 try:
                     resp_obj = json.loads(body_bytes.decode("utf-8", "replace"))
                     if isinstance(resp_obj, dict) and "usageMetadata" in resp_obj:
-                        record_usage(model_name, resp_obj["usageMetadata"])
+                        record_usage(served_model or model_name, resp_obj["usageMetadata"])
                 except Exception:
                     pass
                 self.send_response(response.status)
@@ -416,7 +639,8 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             pass
         finally:
             response.close()
-    def forward_request(self, upstream_url, bearer_key, payload):
+    def send_single_attempt(self, upstream_url, model_name, bearer_key, payload):
+        pace_model_request(model_name, self.server.min_interval_ms)
         encoded_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(
             upstream_url,
@@ -427,21 +651,24 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 "Content-Type": "application/json",
                 "Accept": "text/event-stream",
                 "Accept-Encoding": "identity",
-                "User-Agent": "agy-ckey-proxy/1.1",
+                "User-Agent": "agy-ckey-proxy/1.2",
             },
         )
         try:
             response = urllib.request.urlopen(request, timeout=self.server.upstream_timeout)
             return response, response.status, b"", False, 0.0
         except urllib.error.HTTPError as err:
-            retry_after = 0.0
-            try:
-                header_val = err.headers.get("Retry-After") if err.headers else None
-                if header_val:
-                    retry_after = min(10.0, max(0.0, float(header_val)))
-            except (TypeError, ValueError):
-                retry_after = 0.0
-            return None, err.code, err.read(), err.code in RETRYABLE_STATUS_CODES, retry_after
+            retry_after = parse_retry_after_header(err.headers)
+            error_body = err.read()
+            if err.code == 400:
+                err_text = error_body.decode("utf-8", "replace").lower()
+                if any(token in err_text for token in ("thinking", "thinkingconfig", "thinkingbudget")):
+                    gen_cfg = payload.get("generationConfig")
+                    if isinstance(gen_cfg, dict) and "thinkingConfig" in gen_cfg:
+                        stripped_payload = json.loads(json.dumps(payload))
+                        stripped_payload.get("generationConfig", {}).pop("thinkingConfig", None)
+                        return self.send_single_attempt(upstream_url, model_name, bearer_key, stripped_payload)
+            return None, err.code, error_body, err.code in RETRYABLE_STATUS_CODES, retry_after
         except (TimeoutError, socket.timeout) as err:
             msg = json.dumps({"error": {"message": f"Upstream timeout after {self.server.upstream_timeout}s: {err}"}}).encode("utf-8")
             return None, 504, msg, False, 0.0
@@ -452,17 +679,116 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         except Exception as err:
             msg = json.dumps({"error": {"message": f"Upstream connection error: {err}"}}).encode("utf-8")
             return None, 502, msg, True, 0.0
-    def forward_request_with_retry(self, upstream_url, bearer_key, payload):
-        response, status_code, error_body, retryable, retry_after = self.forward_request(upstream_url, bearer_key, payload)
-        for backoff_seconds in RETRY_BACKOFF_SECONDS:
-            if response is not None or not retryable:
+    def forward_with_resilience(self, clean_path, primary_model, bearer_key, payload):
+        candidates = build_failover_candidates(primary_model, self.server)
+        if not candidates:
+            upstream_url = self.server.upstream_base + clean_path
+            response, status_code, error_body, _, _ = self.send_single_attempt(upstream_url, "", bearer_key, payload)
+            return response, status_code, error_body, primary_model
+        ready_candidates = [candidate for candidate in candidates if get_cooldown_remaining(candidate) <= 0.0]
+        last_status = 502
+        last_body = b""
+        last_model = primary_model
+        last_retryable = False
+        saw_retryable = False
+        last_retry_after = 0.0
+        primary_was_cooling = primary_model not in ready_candidates
+        for candidate in ready_candidates:
+            candidate_path = replace_model_in_path(clean_path, candidate) if candidate != primary_model else clean_path
+            upstream_url = self.server.upstream_base + candidate_path
+            response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, candidate, bearer_key, payload)
+            if response is not None:
+                clear_model_cooldown(candidate)
+                if candidate != primary_model:
+                    reason = "primary_cooldown" if primary_was_cooling else f"http_{last_status}"
+                    record_failover_event(primary_model, candidate, reason)
+                return response, status_code, b"", candidate
+            last_status = status_code
+            last_body = error_body
+            last_model = candidate
+            last_retryable = retryable
+            if retryable:
+                saw_retryable = True
+            last_retry_after = retry_after
+            if not retryable:
+                if candidate == primary_model:
+                    return None, status_code, error_body, candidate
+                continue
+            if status_code == 429:
+                cooldown_duration = retry_after if retry_after > 0.0 else float(self.server.cooldown_seconds)
+                set_model_cooldown(candidate, min(max(1.0, cooldown_duration), 120.0))
+                if len(ready_candidates) > 1:
+                    continue
                 break
-            delay = retry_after if 0.0 < retry_after <= 10.0 else backoff_seconds
-            time.sleep(delay)
+            if len(ready_candidates) > 1:
+                time.sleep(TRANSIENT_BACKOFF_SECONDS[0])
+                with STATS_LOCK:
+                    STATS["requests_retried"] += 1
+                response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, candidate, bearer_key, payload)
+                if response is not None:
+                    clear_model_cooldown(candidate)
+                    if candidate != primary_model:
+                        reason = "primary_cooldown" if primary_was_cooling else f"http_{last_status}"
+                        record_failover_event(primary_model, candidate, reason)
+                    return response, status_code, b"", candidate
+                last_status = status_code
+                last_body = error_body
+                last_model = candidate
+                last_retryable = retryable
+                if retryable:
+                    saw_retryable = True
+                last_retry_after = retry_after
+                if status_code == 429:
+                    cooldown_duration = retry_after if retry_after > 0.0 else float(self.server.cooldown_seconds)
+                    set_model_cooldown(candidate, min(max(1.0, cooldown_duration), 120.0))
+                elif retryable:
+                    set_model_cooldown(candidate, min(20.0, float(self.server.cooldown_seconds)))
+                continue
+            break
+        if not saw_retryable and ready_candidates:
+            return None, last_status, last_body, last_model
+        wait_budget = float(self.server.max_retry_wait)
+        waited_total = 0.0
+        backoff_schedule = RATE_LIMIT_BACKOFF_SECONDS if (last_status == 429 or not ready_candidates) else TRANSIENT_BACKOFF_SECONDS
+        for base_delay in backoff_schedule:
+            remaining_budget = wait_budget - waited_total
+            if remaining_budget <= 0.5:
+                break
+            target_model = min(candidates, key=lambda item: get_cooldown_remaining(item))
+            cooldown_left = get_cooldown_remaining(target_model)
+            if last_retry_after > 0.0:
+                desired_delay = last_retry_after
+            elif cooldown_left > 0.0 and cooldown_left <= remaining_budget:
+                desired_delay = cooldown_left
+            else:
+                desired_delay = base_delay
+            jitter = random.uniform(0.15, 0.65)
+            sleep_seconds = min(remaining_budget, max(0.5, desired_delay + jitter))
+            time.sleep(sleep_seconds)
+            waited_total += sleep_seconds
             with STATS_LOCK:
                 STATS["requests_retried"] += 1
-            response, status_code, error_body, retryable, retry_after = self.forward_request(upstream_url, bearer_key, payload)
-        return response, status_code, error_body
+                if last_status == 429 or not ready_candidates:
+                    STATS["rate_limit_waits"] += 1
+            target_path = replace_model_in_path(clean_path, target_model) if target_model != primary_model else clean_path
+            upstream_url = self.server.upstream_base + target_path
+            response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, target_model, bearer_key, payload)
+            if response is not None:
+                clear_model_cooldown(target_model)
+                if target_model != primary_model:
+                    record_failover_event(primary_model, target_model, "post_wait_failover")
+                return response, status_code, b"", target_model
+            last_status = status_code
+            last_body = error_body
+            last_model = target_model
+            last_retryable = retryable
+            last_retry_after = retry_after
+            if not retryable:
+                break
+            if status_code == 429:
+                cooldown_duration = retry_after if retry_after > 0.0 else float(self.server.cooldown_seconds)
+                set_model_cooldown(target_model, min(max(1.0, cooldown_duration), 120.0))
+        return None, last_status, last_body, last_model
 def main():
     config = resolve_config()
     if config["host"] not in ("127.0.0.1", "localhost"):
@@ -472,6 +798,11 @@ def main():
     server.api_key = config["api_key"]
     server.upstream_base = config["upstream_base"]
     server.upstream_timeout = config["upstream_timeout"]
+    server.failover_enabled = config["failover_enabled"]
+    server.cooldown_seconds = config["cooldown_seconds"]
+    server.max_retry_wait = config["max_retry_wait"]
+    server.min_interval_ms = config["min_interval_ms"]
+    server.fallback_models = config["fallback_models"]
     server.lite_model = config["lite_model"]
     server.flash_model = config["flash_model"]
     server.pro_model = config["pro_model"]
