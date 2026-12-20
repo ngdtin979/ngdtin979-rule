@@ -21,6 +21,9 @@ CKEY_LEADERBOARD_URL = "https://ckey.vn/ajax/llm-api-public-leaderboard"
 CKEY_CAPACITY_URL = "https://ckey.vn/ajax/provider-capacity"
 EXCLUDED_KINDS = {"embed", "image", "video", "tts", "stt"}
 EXCLUDED_NAME_PATTERNS = ("uncensored", "-jb", "jailbreak", "nsfw")
+DEFAULT_MAX_CONTEXT = 256000
+MIN_MAX_CONTEXT = 64000
+MAX_MAX_CONTEXT = 1000000
 GUARANTEED_FALLBACK_IDS = (
     "sypham98/claude-opus-5",
     "rouyea98/claude-opus-5-5",
@@ -50,6 +53,16 @@ def resolve_api_key(env_path):
         return env_key
     file_values = load_env_file(env_path)
     return file_values.get("CKEY_API_KEY", "").strip()
+def resolve_max_context(cli_value, env_path):
+    if cli_value and cli_value > 0:
+        return min(max(int(cli_value), MIN_MAX_CONTEXT), MAX_MAX_CONTEXT)
+    raw = os.environ.get("AGY_CKEY_MAX_CONTEXT", "").strip() or load_env_file(env_path).get("AGY_CKEY_MAX_CONTEXT", "").strip()
+    if raw:
+        try:
+            return min(max(int(raw), MIN_MAX_CONTEXT), MAX_MAX_CONTEXT)
+        except ValueError:
+            pass
+    return DEFAULT_MAX_CONTEXT
 def http_get_json(url, headers=None, timeout_seconds=20):
     request_headers = {"User-Agent": "agy-ckey-deals-filler/1.0"}
     if headers:
@@ -303,7 +316,7 @@ def select_curated_models(candidates, limit):
         add_if_valid(item)
     selected.sort(key=discount_sort_key)
     return selected
-def build_custom_model_entry(item, rank, rank_width):
+def build_custom_model_entry(item, rank, rank_width, max_context_cap):
     model_id = item["id"]
     pricing = item.get("pricing", {}) or {}
     sale_percent = item["active_sale_percent"]
@@ -322,7 +335,8 @@ def build_custom_model_entry(item, rank, rank_width):
     sale_text = f"-{int(sale_percent)}%" if sale_percent > 0 else "0%"
     label = f"CKEY {rank_text} [{sale_text} | {price_tag}] {model_id}"
     raw_context = int(item.get("context") or 0)
-    max_tokens = min(max(raw_context, 128000), 1000000) if raw_context > 0 else 128000
+    base_context = raw_context if raw_context >= MIN_MAX_CONTEXT else 128000
+    max_tokens = min(base_context, max_context_cap)
     catalog_info = item.get("catalog", {}) or {}
     raw_vision = catalog_info.get("supports_vision")
     supports_vision = bool(raw_vision) if raw_vision is not None else (item["family"] in ("claude", "gemini", "gpt"))
@@ -342,7 +356,7 @@ def build_custom_model_entry(item, rank, rank_width):
             "zeroShotCapable": True,
         },
     }
-def build_settings_payload(selected_models, base_settings_path):
+def build_settings_payload(selected_models, base_settings_path, max_context_cap):
     base = {}
     if os.path.isfile(base_settings_path):
         try:
@@ -354,7 +368,7 @@ def build_settings_payload(selected_models, base_settings_path):
     default_label = ""
     rank_width = max(2, len(str(len(selected_models))))
     for rank, item in enumerate(selected_models, 1):
-        key_slug, model_entry = build_custom_model_entry(item, rank, rank_width)
+        key_slug, model_entry = build_custom_model_entry(item, rank, rank_width, max_context_cap)
         custom_models[key_slug] = model_entry
         if not default_label and item["family"] == "claude":
             default_label = model_entry["label"]
@@ -385,12 +399,14 @@ def write_json_atomic(path, payload):
         json.dump(payload, handle, indent=2, ensure_ascii=False)
         handle.write("\n")
     os.replace(tmp_path, path)
-def is_cache_fresh(cache_path, max_age_seconds, now_ts):
+def is_cache_fresh(cache_path, max_age_seconds, now_ts, expected_max_context):
     if max_age_seconds <= 0 or not os.path.isfile(cache_path):
         return False
     try:
         with open(cache_path, "r", encoding="utf-8") as handle:
             cache = json.load(handle)
+        if int(cache.get("max_context_cap") or 0) != int(expected_max_context):
+            return False
         generated_at = float(cache.get("generated_at", 0))
         if now_ts - generated_at > max_age_seconds:
             return False
@@ -511,13 +527,15 @@ def main():
     parser.add_argument("--cache-file", default=DEFAULT_CACHE_PATH)
     parser.add_argument("--base-settings", default=DEFAULT_BASE_SETTINGS)
     parser.add_argument("--limit", type=int, default=14)
+    parser.add_argument("--max-context", type=int, default=0)
     parser.add_argument("--refresh-if-stale", type=int, default=0)
     parser.add_argument("--include-all", action="store_true")
     parser.add_argument("--print-table", action="store_true")
     parser.add_argument("--write-report", default="")
     args = parser.parse_args()
     now_ts = time.time()
-    if args.refresh_if_stale > 0 and os.path.isfile(args.output_settings) and is_cache_fresh(args.cache_file, args.refresh_if_stale, now_ts):
+    max_context_cap = resolve_max_context(args.max_context, args.env_file)
+    if args.refresh_if_stale > 0 and os.path.isfile(args.output_settings) and is_cache_fresh(args.cache_file, args.refresh_if_stale, now_ts, max_context_cap):
         if args.print_table or args.write_report:
             with open(args.cache_file, "r", encoding="utf-8") as handle:
                 cached = json.load(handle)
@@ -571,11 +589,12 @@ def main():
     for item in selected_models:
         if item["id"] in capacity_map:
             item["capacity"] = capacity_map[item["id"]]
-    settings_payload = build_settings_payload(selected_models, args.base_settings)
+    settings_payload = build_settings_payload(selected_models, args.base_settings, max_context_cap)
     write_json_atomic(args.output_settings, settings_payload)
     active_deals = [item for item in candidates if item["active_sale_percent"] > 0]
     cache_payload = {
         "generated_at": now_ts,
+        "max_context_cap": max_context_cap,
         "total_v1_models": len(raw_models),
         "selected_models": selected_models,
         "active_deals": active_deals[:50],

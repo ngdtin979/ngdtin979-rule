@@ -118,6 +118,7 @@ Cấm nhãn sinh tự động, chú thích văn phong trợ lý ảo, thẻ ẩn
 ## 7. Kỷ luật Công cụ, Đa tác nhân (Antigravity) & Tự động Thiết lập
 
 - **Cấm sửa tệp bằng script ad-hoc:** Mọi chỉnh sửa mã nguồn và cấu hình bắt buộc dùng công cụ chuẩn của phiên (`edit_file`/`write_file` trên Antigravity). Cấm `python -c`, `python3 -c`, `perl -i`, `sed -i`, `awk -i`, `node -e` hay script tạm sửa tệp văn bản (ngoại lệ duy nhất: bước sinh tệp chính thức trong build pipeline như `xxd` hoặc xử lý tệp nhị phân thuần túy).
+- **Chống vòng lặp poll tác vụ nền (Reactive Wait):** Với lệnh chạy dài (biên dịch, phân tích, tải lớn, decompile), đặt `NotificationTimeoutSeconds` hoặc dùng `schedule`/kết thúc lượt để hệ thống tự báo khi hoàn tất; cấm lặp `sleep` + `tail`/`ps`/`ls` liên tục gây phình ngữ cảnh và lãng phí lượt gọi model.
 - **Kiến trúc Đa tác nhân & Phối hợp:**
   - Không gọi subagent cho tác vụ chỉ cần 1–3 thao tác đọc/kiểm tra trực tiếp.
   - Trên **Antigravity (`agy`)**: tận dụng Root Rules tại `~/.gemini/AGENTS.md` + `~/.gemini/config/rules/`, Orchestrator gốc (`planner` + `executor`), `invoke_subagent` (`research` cho khảo sát rộng, `self` cho nhánh độc lập) và `agy-ckey` (proxy CKEY trực tiếp + tự động điền ưu đãi).

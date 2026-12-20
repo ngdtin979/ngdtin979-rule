@@ -4,8 +4,6 @@ CONFIG_DIR="${HOME}/.config/agy-ckey-proxy"
 SHARE_DIR="${HOME}/.local/share/agy-ckey-proxy"
 ENV_FILE="${CONFIG_DIR}/env"
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
-PID_FILE="${CONFIG_DIR}/proxy.pid"
-LOG_FILE="${CONFIG_DIR}/proxy.log"
 FILLER_SCRIPT="${SHARE_DIR}/ckey_deals_filler.py"
 PROXY_SCRIPT="${SHARE_DIR}/agy_ckey_proxy.py"
 if [ -z "${AGY_BIN:-}" ]; then
@@ -23,16 +21,76 @@ if [ -d "/sdcard/ngdtin979-rule" ]; then
 else
   REPORT_FILE="${CONFIG_DIR}/CKEY_SURVEY.md"
 fi
+CALLER_CKEY_API_KEY="${CKEY_API_KEY:-}"
+CALLER_CKEY_UPSTREAM_BASE="${CKEY_UPSTREAM_BASE:-}"
+CALLER_PROXY_HOST="${AGY_CKEY_PROXY_HOST:-}"
+CALLER_PROXY_PORT="${AGY_CKEY_PROXY_PORT:-}"
+CALLER_MAX_CONTEXT="${AGY_CKEY_MAX_CONTEXT:-}"
+CALLER_UPSTREAM_TIMEOUT="${AGY_CKEY_UPSTREAM_TIMEOUT:-}"
+CALLER_LITE_MODEL="${AGY_CKEY_LITE_MODEL:-}"
+CALLER_FLASH_MODEL="${AGY_CKEY_FLASH_MODEL:-}"
+CALLER_PRO_MODEL="${AGY_CKEY_PRO_MODEL:-}"
 if [ -f "${ENV_FILE}" ]; then
   set -a
   . "${ENV_FILE}"
   set +a
 fi
+[ -n "${CALLER_CKEY_API_KEY}" ] && CKEY_API_KEY="${CALLER_CKEY_API_KEY}"
+[ -n "${CALLER_CKEY_UPSTREAM_BASE}" ] && CKEY_UPSTREAM_BASE="${CALLER_CKEY_UPSTREAM_BASE}"
+[ -n "${CALLER_PROXY_HOST}" ] && AGY_CKEY_PROXY_HOST="${CALLER_PROXY_HOST}"
+[ -n "${CALLER_PROXY_PORT}" ] && AGY_CKEY_PROXY_PORT="${CALLER_PROXY_PORT}"
+[ -n "${CALLER_MAX_CONTEXT}" ] && AGY_CKEY_MAX_CONTEXT="${CALLER_MAX_CONTEXT}"
+[ -n "${CALLER_UPSTREAM_TIMEOUT}" ] && AGY_CKEY_UPSTREAM_TIMEOUT="${CALLER_UPSTREAM_TIMEOUT}"
+[ -n "${CALLER_LITE_MODEL}" ] && AGY_CKEY_LITE_MODEL="${CALLER_LITE_MODEL}"
+[ -n "${CALLER_FLASH_MODEL}" ] && AGY_CKEY_FLASH_MODEL="${CALLER_FLASH_MODEL}"
+[ -n "${CALLER_PRO_MODEL}" ] && AGY_CKEY_PRO_MODEL="${CALLER_PRO_MODEL}"
 PROXY_HOST="${AGY_CKEY_PROXY_HOST:-127.0.0.1}"
 PROXY_PORT="${AGY_CKEY_PROXY_PORT:-18789}"
 PROXY_URL="http://${PROXY_HOST}:${PROXY_PORT}"
+export AGY_CKEY_PROXY_HOST="${PROXY_HOST}"
+export AGY_CKEY_PROXY_PORT="${PROXY_PORT}"
+[ -n "${CKEY_API_KEY:-}" ] && export CKEY_API_KEY
+[ -n "${CKEY_UPSTREAM_BASE:-}" ] && export CKEY_UPSTREAM_BASE
+[ -n "${AGY_CKEY_MAX_CONTEXT:-}" ] && export AGY_CKEY_MAX_CONTEXT
+[ -n "${AGY_CKEY_UPSTREAM_TIMEOUT:-}" ] && export AGY_CKEY_UPSTREAM_TIMEOUT
+[ -n "${AGY_CKEY_LITE_MODEL:-}" ] && export AGY_CKEY_LITE_MODEL
+[ -n "${AGY_CKEY_FLASH_MODEL:-}" ] && export AGY_CKEY_FLASH_MODEL
+[ -n "${AGY_CKEY_PRO_MODEL:-}" ] && export AGY_CKEY_PRO_MODEL
+if [ "${PROXY_PORT}" = "18789" ]; then
+  PID_FILE="${CONFIG_DIR}/proxy.pid"
+  LOG_FILE="${CONFIG_DIR}/proxy.log"
+  AUTOSTART_FILE="${CONFIG_DIR}/proxy.autostart"
+  SESSIONS_DIR="${CONFIG_DIR}/sessions"
+else
+  PID_FILE="${CONFIG_DIR}/proxy-${PROXY_PORT}.pid"
+  LOG_FILE="${CONFIG_DIR}/proxy-${PROXY_PORT}.log"
+  AUTOSTART_FILE="${CONFIG_DIR}/proxy-${PROXY_PORT}.autostart"
+  SESSIONS_DIR="${CONFIG_DIR}/sessions-${PROXY_PORT}"
+fi
 is_proxy_healthy() {
   curl -fsS --max-time 2 "${PROXY_URL}/health" >/dev/null 2>&1
+}
+count_remaining_sessions() {
+  local count=0
+  if [ -d "${SESSIONS_DIR}" ]; then
+    local lease_file
+    for lease_file in "${SESSIONS_DIR}"/*.pid; do
+      [ -e "${lease_file}" ] || continue
+      local lease_pid
+      lease_pid=$(cat "${lease_file}" 2>/dev/null || true)
+      if [ -n "${lease_pid}" ] && kill -0 "${lease_pid}" 2>/dev/null; then
+        count=$((count + 1))
+      else
+        rm -f "${lease_file}" 2>/dev/null || true
+      fi
+    done
+  fi
+  if [ "${PROXY_PORT}" = "18789" ]; then
+    local legacy_count
+    legacy_count=$(ps -eo pid=,args= 2>/dev/null | awk -v sf="${SETTINGS_FILE}" -v self="$$" '$1 != self && index($0, "--settings " sf) > 0 {c++} END {print c+0}')
+    count=$((count + legacy_count))
+  fi
+  echo "${count}"
 }
 start_proxy() {
   mkdir -p "${CONFIG_DIR}"
@@ -70,9 +128,10 @@ stop_proxy() {
     fi
     rm -f "${PID_FILE}"
   fi
+  rm -f "${AUTOSTART_FILE}"
 }
 sync_deals() {
-  python3 "${FILLER_SCRIPT}" --print-table --write-report "${REPORT_FILE}"
+  python3 "${FILLER_SCRIPT}" --print-table --write-report "${REPORT_FILE}" "$@"
 }
 ensure_settings_fresh() {
   python3 "${FILLER_SCRIPT}" --refresh-if-stale 1800
@@ -86,14 +145,18 @@ ensure_settings_instant() {
 }
 launch_agy_ckey() {
   ensure_settings_instant
-  started_locally=0
+  mkdir -p "${SESSIONS_DIR}"
+  echo "$$" >"${SESSIONS_DIR}/$$.pid"
   if ! is_proxy_healthy; then
     start_proxy
-    started_locally=1
+    touch "${AUTOSTART_FILE}"
   fi
   cleanup_proxy() {
-    if [ "${started_locally}" -eq 1 ]; then
-      stop_proxy
+    rm -f "${SESSIONS_DIR}/$$.pid" 2>/dev/null || true
+    local remaining
+    remaining=$(count_remaining_sessions)
+    if [ "${remaining}" -eq 0 ] && [ -f "${AUTOSTART_FILE}" ]; then
+      stop_proxy || true
     fi
   }
   trap cleanup_proxy EXIT
@@ -121,6 +184,7 @@ show_status() {
   else
     echo "PROXY: stopped"
   fi
+  echo "ACTIVE_SESSIONS: $(count_remaining_sessions)"
   if [ -f "${SETTINGS_FILE}" ]; then
     echo "SETTINGS: ${SETTINGS_FILE}"
     python3 -c 'import json, sys; d=json.load(open(sys.argv[1])); print("DEFAULT_MODEL:", d.get("model", "")); print("MODELS_COUNT:", len(d.get("customModelsConfig", {}).get("customModels", {})))' "${SETTINGS_FILE}"
@@ -181,14 +245,23 @@ set_api_key() {
     local temp_env="${ENV_FILE}.tmp.$$"
     printf 'CKEY_API_KEY="%s"\nCKEY_UPSTREAM_BASE="%s"\nAGY_CKEY_PROXY_HOST="%s"\nAGY_CKEY_PROXY_PORT="%s"\n' \
       "${input_key}" "${upstream_base}" "${proxy_host}" "${proxy_port}" >"${temp_env}"
+    [ -n "${AGY_CKEY_MAX_CONTEXT:-}" ] && printf 'AGY_CKEY_MAX_CONTEXT="%s"\n' "${AGY_CKEY_MAX_CONTEXT}" >>"${temp_env}"
+    [ -n "${AGY_CKEY_UPSTREAM_TIMEOUT:-}" ] && printf 'AGY_CKEY_UPSTREAM_TIMEOUT="%s"\n' "${AGY_CKEY_UPSTREAM_TIMEOUT}" >>"${temp_env}"
+    [ -n "${AGY_CKEY_LITE_MODEL:-}" ] && printf 'AGY_CKEY_LITE_MODEL="%s"\n' "${AGY_CKEY_LITE_MODEL}" >>"${temp_env}"
+    [ -n "${AGY_CKEY_FLASH_MODEL:-}" ] && printf 'AGY_CKEY_FLASH_MODEL="%s"\n' "${AGY_CKEY_FLASH_MODEL}" >>"${temp_env}"
+    [ -n "${AGY_CKEY_PRO_MODEL:-}" ] && printf 'AGY_CKEY_PRO_MODEL="%s"\n' "${AGY_CKEY_PRO_MODEL}" >>"${temp_env}"
     chmod 600 "${temp_env}"
     mv -f "${temp_env}" "${ENV_FILE}"
   )
   export CKEY_API_KEY="${input_key}"
   echo "CKEY_API_KEY saved (length: ${#input_key}, mode 600) -> ${ENV_FILE}"
   if is_proxy_healthy; then
-    stop_proxy
-    start_proxy
+    if [ "$(count_remaining_sessions)" -eq 0 ]; then
+      stop_proxy
+      start_proxy
+    else
+      echo "NOTE: Active agy-ckey sessions are using the proxy; run 'agy-ckey restart' once idle."
+    fi
   fi
   if [ "${run_sync}" -eq 1 ]; then
     sync_deals
@@ -222,6 +295,7 @@ Commands:
   restart           Restart background proxy
   status            Show proxy and settings status
   stats             Show proxy request and cost statistics
+  logs              Show recent proxy log lines
   help              Show this help
 Default (no command or agy flags):
   Instant /model launch (background stale-deal refresh), auto --dangerously-skip-permissions, and local proxy.
@@ -230,13 +304,15 @@ EOF
 cmd="${1:-}"
 case "${cmd}" in
   sync|deals)
-    sync_deals
+    shift
+    sync_deals "$@"
     ;;
   models)
     ensure_settings_fresh
     GEMINI_API_KEY="proxy-managed" GOOGLE_GEMINI_BASE_URL="${PROXY_URL}" "${AGY_BIN}" --no-server --settings "${SETTINGS_FILE}" models
     ;;
   start)
+    rm -f "${AUTOSTART_FILE}"
     start_proxy
     echo "agy-ckey proxy started at ${PROXY_URL}"
     ;;
@@ -245,12 +321,20 @@ case "${cmd}" in
     echo "agy-ckey proxy stopped"
     ;;
   restart)
+    rm -f "${AUTOSTART_FILE}"
     stop_proxy
     start_proxy
     echo "agy-ckey proxy restarted at ${PROXY_URL}"
     ;;
   status)
     show_status
+    ;;
+  logs)
+    if [ -f "${LOG_FILE}" ]; then
+      tail -n 50 "${LOG_FILE}"
+    else
+      echo "No proxy log at ${LOG_FILE}"
+    fi
     ;;
   set-key|api-key|ckey-api)
     shift

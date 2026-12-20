@@ -15,6 +15,9 @@ Tai lieu nay huong dan thiet lap **Antigravity CLI (`agy`)** ket noi truc tiep v
   2. Chuyen `parametersJsonSchema` -> `parameters` va loai bo cac tu khoa Draft 2020-12 khong tuong thich (`$schema`, `additionalProperties`, `exclusiveMinimum`, `exclusiveMaximum`, `propertyNames`, `examples`, `$id`, `$defs`, `const`).
   3. Chuyen `role` cua turn chua `functionResponse` sang `"user"`.
   4. Stream SSE tung dong ve `agy`, giu nguyen `thought: true`, `cachedContentTokenCount` va thong ke chi phi `x_ckey.cost` tai `/stats`.
+  5. **Anh xa model Google tran (`gemini-*`):** Tu dong route cac ten model khong co `<provider>/` (nhu `gemini-3.1-flash-lite` cho auto-title, hoac tier `flash_lite`/`flash`/`pro` cua `invoke_subagent`) sang model CKEY uu dai tuong ung; co the ghi de bang `AGY_CKEY_LITE_MODEL`, `AGY_CKEY_FLASH_MODEL`, `AGY_CKEY_PRO_MODEL`.
+  6. **Do ben & Bao ve da phien:** Timeout upstream `300s` (`AGY_CKEY_UPSTREAM_TIMEOUT`), tu dong retry/backoff ngan voi `429`/`502`/`503`/`504`, luu `recent_errors` (an toan khong lo key) trong `/stats` va `agy-ckey logs`, dong thoi chi tat proxy khi phien `agy-ckey` cuoi cung thoat.
+  7. **Gioi han ngu canh mac dinh:** `AGY_CKEY_MAX_CONTEXT` mac dinh `256000` (co the tang toi `1000000` qua env hoac `agy-ckey sync --max-context 1000000`) de tranh phinh payload va kich hoat auto-compact som hon.
 - **Dinh dang `customModelsConfig` chuan cho `agy`:**
   - `"modelProvider": "gemini"`
   - `"modelName": "gemini-api://<ckey_model_id>"` (tuyet doi khong them `https://api.xah.io/models/`)

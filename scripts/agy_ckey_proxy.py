@@ -4,6 +4,7 @@ import json
 import os
 import re
 import signal
+import socket
 import sys
 import threading
 import time
@@ -15,6 +16,12 @@ DEFAULT_CACHE_PATH = os.path.join(HOME_DIR, ".config", "agy-ckey-proxy", "deals_
 DEFAULT_UPSTREAM_BASE = "https://api.xah.io"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18789
+DEFAULT_UPSTREAM_TIMEOUT = 300
+RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
+RETRY_BACKOFF_SECONDS = (1.5, 3.5)
+MAX_RECENT_ERRORS = 20
+FALLBACK_LITE_MODEL = "dungcsnd113/deepseek-v4.1-flash-1214"
+FALLBACK_PRO_MODEL = "sypham98/claude-opus-5"
 STRIP_SCHEMA_KEYS = {
     "$schema",
     "additionalProperties",
@@ -31,12 +38,22 @@ STATS = {
     "requests_total": 0,
     "requests_ok": 0,
     "requests_error": 0,
+    "requests_retried": 0,
     "total_cost_vnd": 0.0,
     "cached_tokens_total": 0,
     "prompt_tokens_total": 0,
     "output_tokens_total": 0,
     "by_model": {},
+    "alias_routes": {},
     "last_error": "",
+    "recent_errors": [],
+}
+ALIAS_CACHE_LOCK = threading.Lock()
+ALIAS_CACHE = {
+    "mtime": -1.0,
+    "lite": FALLBACK_LITE_MODEL,
+    "flash": FALLBACK_LITE_MODEL,
+    "pro": FALLBACK_PRO_MODEL,
 }
 def load_env_file(env_path):
     values = {}
@@ -60,7 +77,106 @@ def resolve_config():
     upstream = os.environ.get("CKEY_UPSTREAM_BASE", "").strip() or file_values.get("CKEY_UPSTREAM_BASE", "").strip() or DEFAULT_UPSTREAM_BASE
     host = os.environ.get("AGY_CKEY_PROXY_HOST", "").strip() or file_values.get("AGY_CKEY_PROXY_HOST", "").strip() or DEFAULT_HOST
     port_str = os.environ.get("AGY_CKEY_PROXY_PORT", "").strip() or file_values.get("AGY_CKEY_PROXY_PORT", "").strip() or str(DEFAULT_PORT)
-    return api_key, upstream.rstrip("/"), host, int(port_str)
+    timeout_str = os.environ.get("AGY_CKEY_UPSTREAM_TIMEOUT", "").strip() or file_values.get("AGY_CKEY_UPSTREAM_TIMEOUT", "").strip() or str(DEFAULT_UPSTREAM_TIMEOUT)
+    try:
+        upstream_timeout = max(30, int(timeout_str))
+    except ValueError:
+        upstream_timeout = DEFAULT_UPSTREAM_TIMEOUT
+    lite_model = os.environ.get("AGY_CKEY_LITE_MODEL", "").strip() or file_values.get("AGY_CKEY_LITE_MODEL", "").strip()
+    flash_model = os.environ.get("AGY_CKEY_FLASH_MODEL", "").strip() or file_values.get("AGY_CKEY_FLASH_MODEL", "").strip()
+    pro_model = os.environ.get("AGY_CKEY_PRO_MODEL", "").strip() or file_values.get("AGY_CKEY_PRO_MODEL", "").strip()
+    return {
+        "api_key": api_key,
+        "upstream_base": upstream.rstrip("/"),
+        "host": host,
+        "port": int(port_str),
+        "upstream_timeout": upstream_timeout,
+        "lite_model": lite_model,
+        "flash_model": flash_model,
+        "pro_model": pro_model,
+    }
+def load_cached_aliases():
+    with ALIAS_CACHE_LOCK:
+        try:
+            mtime = os.path.getmtime(DEFAULT_CACHE_PATH)
+        except OSError:
+            return dict(ALIAS_CACHE)
+        if mtime == ALIAS_CACHE["mtime"]:
+            return dict(ALIAS_CACHE)
+        flash_candidate = ""
+        pro_candidate = ""
+        try:
+            with open(DEFAULT_CACHE_PATH, "r", encoding="utf-8") as handle:
+                cache = json.load(handle)
+            selected = cache.get("selected_models", []) or []
+            for item in selected:
+                model_id = str(item.get("id") or "").strip()
+                family = str(item.get("family") or "").strip().lower()
+                if not model_id:
+                    continue
+                if not flash_candidate and ("flash" in model_id.lower() or family in ("deepseek", "glm", "gemini")):
+                    flash_candidate = model_id
+                if not pro_candidate and family == "claude":
+                    pro_candidate = model_id
+                if flash_candidate and pro_candidate:
+                    break
+            if not flash_candidate and selected:
+                flash_candidate = str(selected[0].get("id") or "").strip()
+            if not pro_candidate and selected:
+                pro_candidate = str(selected[0].get("id") or "").strip()
+        except Exception:
+            pass
+        ALIAS_CACHE["mtime"] = mtime
+        ALIAS_CACHE["lite"] = flash_candidate or FALLBACK_LITE_MODEL
+        ALIAS_CACHE["flash"] = flash_candidate or FALLBACK_LITE_MODEL
+        ALIAS_CACHE["pro"] = pro_candidate or FALLBACK_PRO_MODEL
+        return dict(ALIAS_CACHE)
+def resolve_alias_for_tier(tier, server):
+    if tier == "lite":
+        explicit = server.lite_model or server.flash_model
+    elif tier == "flash":
+        explicit = server.flash_model or server.lite_model
+    else:
+        explicit = server.pro_model
+    if explicit:
+        return explicit
+    return load_cached_aliases().get(tier, FALLBACK_PRO_MODEL if tier == "pro" else FALLBACK_LITE_MODEL)
+def rewrite_bare_model_path(clean_path, server):
+    match = re.match(r"^(/v1beta/models/)([^:?]+)(.*)$", clean_path)
+    if not match:
+        return clean_path, "", ""
+    prefix, raw_model, suffix = match.groups()
+    if "/" in raw_model:
+        return clean_path, raw_model, ""
+    lowered = raw_model.lower()
+    if "lite" in lowered:
+        tier = "lite"
+    elif "flash" in lowered:
+        tier = "flash"
+    else:
+        tier = "pro"
+    resolved_model = resolve_alias_for_tier(tier, server)
+    return f"{prefix}{resolved_model}{suffix}", resolved_model, raw_model
+def sanitize_error_text(text):
+    redacted = re.sub(r"sk-[A-Za-z0-9._-]+", "sk-REDACTED", str(text or ""))
+    collapsed = re.sub(r"\s+", " ", redacted).strip()
+    return collapsed[:240]
+def record_error(model_name, status_code, detail, original_model=""):
+    timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    message = sanitize_error_text(detail)
+    entry = {
+        "timestamp": timestamp,
+        "model": model_name,
+        "original_model": original_model,
+        "status": status_code,
+        "message": message,
+    }
+    with STATS_LOCK:
+        STATS["last_error"] = f"HTTP {status_code} on {model_name}: {message}" if message else f"HTTP {status_code} on {model_name}"
+        STATS["recent_errors"].append(entry)
+        if len(STATS["recent_errors"]) > MAX_RECENT_ERRORS:
+            STATS["recent_errors"] = STATS["recent_errors"][-MAX_RECENT_ERRORS:]
+    print(f"[agy-ckey-proxy] {timestamp} HTTP {status_code} model={model_name} orig={original_model or '-'} msg={message}", file=sys.stderr, flush=True)
 def sanitize_json_schema(node):
     if isinstance(node, list):
         return [sanitize_json_schema(item) for item in node]
@@ -118,10 +234,11 @@ def normalize_gemini_payload(payload):
         max_tokens = generation_config.get("maxOutputTokens")
         if isinstance(max_tokens, int) and max_tokens > 65536:
             generation_config["maxOutputTokens"] = 65536
+        if "responseJsonSchema" in generation_config and "responseSchema" not in generation_config:
+            generation_config["responseSchema"] = sanitize_json_schema(generation_config.pop("responseJsonSchema"))
+        elif "responseSchema" in generation_config:
+            generation_config["responseSchema"] = sanitize_json_schema(generation_config["responseSchema"])
     return payload
-def extract_model_from_path(path):
-    match = re.match(r"^/v1beta/models/([^:?]+)", path)
-    return match.group(1) if match else "unknown"
 def record_usage(model_name, usage_obj):
     if not isinstance(usage_obj, dict):
         return
@@ -160,8 +277,15 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_json(200, {
                 "status": "ok",
                 "upstream": self.server.upstream_base,
+                "port": self.server.server_port,
+                "upstream_timeout": self.server.upstream_timeout,
                 "uptime_seconds": round(time.time() - START_TIME, 2),
                 "pid": os.getpid(),
+                "aliases": {
+                    "lite": resolve_alias_for_tier("lite", self.server),
+                    "flash": resolve_alias_for_tier("flash", self.server),
+                    "pro": resolve_alias_for_tier("pro", self.server),
+                },
             })
             return
         if self.path == "/stats":
@@ -195,17 +319,21 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         raw_body = self.rfile.read(length) if length > 0 else b"{}"
         clean_path = normalize_path(self.path)
+        clean_path, model_name, original_model = rewrite_bare_model_path(clean_path, self.server)
         if ":countTokens" in clean_path:
             self.send_json(200, {"totalTokens": max(1, len(raw_body) // 4)})
             return
         with STATS_LOCK:
             STATS["requests_total"] += 1
+            if original_model:
+                route_key = f"{original_model} -> {model_name}"
+                STATS["alias_routes"][route_key] = STATS["alias_routes"].get(route_key, 0) + 1
         incoming_key = self.headers.get("x-goog-api-key", "").strip()
         bearer_key = incoming_key if incoming_key.startswith("sk-") else self.server.api_key
         if not bearer_key:
             with STATS_LOCK:
                 STATS["requests_error"] += 1
-                STATS["last_error"] = "Missing CKEY_API_KEY"
+            record_error(model_name or "unknown", 401, "Missing CKEY_API_KEY", original_model)
             self.send_json(401, {"error": {"message": "CKEY_API_KEY is not configured"}})
             return
         try:
@@ -213,24 +341,23 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         except Exception as err:
             with STATS_LOCK:
                 STATS["requests_error"] += 1
-                STATS["last_error"] = f"Invalid JSON request: {err}"
+            record_error(model_name or "unknown", 400, f"Invalid JSON request: {err}", original_model)
             self.send_json(400, {"error": {"message": f"Invalid JSON: {err}"}})
             return
-        model_name = extract_model_from_path(clean_path)
         upstream_url = self.server.upstream_base + clean_path
         is_stream = ":streamGenerateContent" in clean_path
-        response, error_code, error_body = self.forward_request(upstream_url, bearer_key, payload)
+        response, error_code, error_body = self.forward_request_with_retry(upstream_url, bearer_key, payload)
         if response is None and error_code == 400:
             err_text = error_body.decode("utf-8", "replace").lower()
             if any(token in err_text for token in ("thinking", "thinkingconfig", "thinkingbudget")):
                 gen_cfg = payload.get("generationConfig")
                 if isinstance(gen_cfg, dict) and "thinkingConfig" in gen_cfg:
                     gen_cfg.pop("thinkingConfig", None)
-                    response, error_code, error_body = self.forward_request(upstream_url, bearer_key, payload)
+                    response, error_code, error_body = self.forward_request_with_retry(upstream_url, bearer_key, payload)
         if response is None:
             with STATS_LOCK:
                 STATS["requests_error"] += 1
-                STATS["last_error"] = f"HTTP {error_code} on {model_name}"
+            record_error(model_name or "unknown", error_code, error_body.decode("utf-8", "replace"), original_model)
             self.close_connection = True
             self.send_response(error_code if error_code > 0 else 502)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -300,30 +427,59 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 "Content-Type": "application/json",
                 "Accept": "text/event-stream",
                 "Accept-Encoding": "identity",
-                "User-Agent": "agy-ckey-proxy/1.0",
+                "User-Agent": "agy-ckey-proxy/1.1",
             },
         )
         try:
-            response = urllib.request.urlopen(request, timeout=180)
-            return response, response.status, b""
+            response = urllib.request.urlopen(request, timeout=self.server.upstream_timeout)
+            return response, response.status, b"", False, 0.0
         except urllib.error.HTTPError as err:
-            return None, err.code, err.read()
+            retry_after = 0.0
+            try:
+                header_val = err.headers.get("Retry-After") if err.headers else None
+                if header_val:
+                    retry_after = min(10.0, max(0.0, float(header_val)))
+            except (TypeError, ValueError):
+                retry_after = 0.0
+            return None, err.code, err.read(), err.code in RETRYABLE_STATUS_CODES, retry_after
+        except (TimeoutError, socket.timeout) as err:
+            msg = json.dumps({"error": {"message": f"Upstream timeout after {self.server.upstream_timeout}s: {err}"}}).encode("utf-8")
+            return None, 504, msg, False, 0.0
+        except urllib.error.URLError as err:
+            is_timeout = isinstance(err.reason, (TimeoutError, socket.timeout))
+            msg = json.dumps({"error": {"message": f"Upstream connection error: {err}"}}).encode("utf-8")
+            return None, 502, msg, not is_timeout, 0.0
         except Exception as err:
             msg = json.dumps({"error": {"message": f"Upstream connection error: {err}"}}).encode("utf-8")
-            return None, 502, msg
+            return None, 502, msg, True, 0.0
+    def forward_request_with_retry(self, upstream_url, bearer_key, payload):
+        response, status_code, error_body, retryable, retry_after = self.forward_request(upstream_url, bearer_key, payload)
+        for backoff_seconds in RETRY_BACKOFF_SECONDS:
+            if response is not None or not retryable:
+                break
+            delay = retry_after if 0.0 < retry_after <= 10.0 else backoff_seconds
+            time.sleep(delay)
+            with STATS_LOCK:
+                STATS["requests_retried"] += 1
+            response, status_code, error_body, retryable, retry_after = self.forward_request(upstream_url, bearer_key, payload)
+        return response, status_code, error_body
 def main():
-    api_key, upstream_base, host, port = resolve_config()
-    if host not in ("127.0.0.1", "localhost"):
+    config = resolve_config()
+    if config["host"] not in ("127.0.0.1", "localhost"):
         print("ERROR: Proxy must bind to loopback only.", file=sys.stderr)
         return 1
-    server = ProxyHTTPServer((host, port), ProxyRequestHandler)
-    server.api_key = api_key
-    server.upstream_base = upstream_base
+    server = ProxyHTTPServer((config["host"], config["port"]), ProxyRequestHandler)
+    server.api_key = config["api_key"]
+    server.upstream_base = config["upstream_base"]
+    server.upstream_timeout = config["upstream_timeout"]
+    server.lite_model = config["lite_model"]
+    server.flash_model = config["flash_model"]
+    server.pro_model = config["pro_model"]
     def handle_signal(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
-    print(f"agy-ckey-proxy listening on http://{host}:{port} -> {upstream_base}", flush=True)
+    print(f"agy-ckey-proxy listening on http://{config['host']}:{config['port']} -> {config['upstream_base']}", flush=True)
     try:
         server.serve_forever()
     finally:
