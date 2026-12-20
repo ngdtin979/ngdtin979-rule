@@ -27,6 +27,9 @@ RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
 TRANSIENT_BACKOFF_SECONDS = (1.5, 3.5)
 RATE_LIMIT_BACKOFF_SECONDS = (4.0, 10.0, 20.0)
 MAX_RECENT_ERRORS = 20
+VIRTUAL_ORCHESTRATOR_MODEL = "ckey-orchestrator"
+DEFAULT_ORCHESTRATOR_REPLAN_STEPS = 6
+FLASH_FAMILIES = ("deepseek", "glm", "gemini", "qwen", "hunyuan")
 FALLBACK_LITE_MODEL = "dungcsnd113/deepseek-v4.1-flash-1214"
 FALLBACK_PRO_MODEL = "sypham98/claude-opus-5"
 STRIP_SCHEMA_KEYS = {
@@ -54,6 +57,7 @@ STATS = {
     "by_model": {},
     "alias_routes": {},
     "failover_routes": {},
+    "orchestrator_routes": {},
     "last_error": "",
     "recent_errors": [],
 }
@@ -132,6 +136,9 @@ def resolve_config():
     lite_model = resolve_setting("AGY_CKEY_LITE_MODEL", file_values)
     flash_model = resolve_setting("AGY_CKEY_FLASH_MODEL", file_values)
     pro_model = resolve_setting("AGY_CKEY_PRO_MODEL", file_values)
+    orchestrator_planner = resolve_setting("AGY_CKEY_ORCHESTRATOR_PLANNER", file_values)
+    orchestrator_executor = resolve_setting("AGY_CKEY_ORCHESTRATOR_EXECUTOR", file_values)
+    orchestrator_replan_steps = parse_clamped_int(resolve_setting("AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS", file_values, str(DEFAULT_ORCHESTRATOR_REPLAN_STEPS)), DEFAULT_ORCHESTRATOR_REPLAN_STEPS, 2, 30)
     return {
         "api_key": api_key,
         "upstream_base": upstream.rstrip("/"),
@@ -146,6 +153,9 @@ def resolve_config():
         "lite_model": lite_model,
         "flash_model": flash_model,
         "pro_model": pro_model,
+        "orchestrator_planner": orchestrator_planner,
+        "orchestrator_executor": orchestrator_executor,
+        "orchestrator_replan_steps": orchestrator_replan_steps,
     }
 def load_catalog_snapshot():
     with CATALOG_CACHE_LOCK:
@@ -166,12 +176,17 @@ def load_catalog_snapshot():
             selected_models = cache.get("selected_models", []) or []
             per_request_models = cache.get("per_request_models", []) or []
             active_deals = cache.get("active_deals", []) or []
+            for item in per_request_models:
+                model_id = str(item.get("id") or "").strip()
+                if model_id:
+                    flash_candidate = model_id
+                    break
             for item in selected_models:
                 model_id = str(item.get("id") or "").strip()
                 family = str(item.get("family") or "").strip().lower()
                 if not model_id:
                     continue
-                if not flash_candidate and ("flash" in model_id.lower() or family in ("deepseek", "glm", "gemini")):
+                if not flash_candidate and ("flash" in model_id.lower() or family in FLASH_FAMILIES):
                     flash_candidate = model_id
                 if not pro_candidate and family == "claude":
                     pro_candidate = model_id
@@ -201,13 +216,132 @@ def resolve_alias_for_tier(tier, server):
     if explicit:
         return explicit
     return load_catalog_snapshot().get(tier, FALLBACK_PRO_MODEL if tier == "pro" else FALLBACK_LITE_MODEL)
-def rewrite_bare_model_path(clean_path, server):
+def resolve_orchestrator_models(server):
+    snapshot = load_catalog_snapshot()
+    planner = server.orchestrator_planner or server.pro_model or snapshot.get("pro") or FALLBACK_PRO_MODEL
+    executor = server.orchestrator_executor or server.flash_model or snapshot.get("flash") or FALLBACK_LITE_MODEL
+    return planner, executor
+def has_function_response_part(content_item):
+    if not isinstance(content_item, dict):
+        return False
+    parts = content_item.get("parts")
+    if not isinstance(parts, list):
+        return False
+    return any(isinstance(part, dict) and "functionResponse" in part for part in parts)
+def content_has_tool_error(content_item):
+    if not isinstance(content_item, dict):
+        return False
+    parts = content_item.get("parts")
+    if not isinstance(parts, list):
+        return False
+    for part in parts:
+        if not isinstance(part, dict) or "functionResponse" not in part:
+            continue
+        func_resp = part.get("functionResponse")
+        if not isinstance(func_resp, dict):
+            continue
+        resp_body = func_resp.get("response")
+        if isinstance(resp_body, dict):
+            if resp_body.get("error") or resp_body.get("isError") or resp_body.get("is_error"):
+                return True
+            exit_code = resp_body.get("exitCode", resp_body.get("exit_code"))
+            if isinstance(exit_code, int) and exit_code != 0:
+                return True
+            resp_text = json.dumps(resp_body, ensure_ascii=False).lower()
+        else:
+            resp_text = str(resp_body or "").lower()
+        if any(token in resp_text for token in ("traceback", "syntaxerror", "fatal:", "command exited with code", "permission denied", "error:")):
+            return True
+    return False
+def payload_has_multimodal_media(payload):
+    contents = payload.get("contents")
+    if not isinstance(contents, list):
+        return False
+    for item in contents:
+        if not isinstance(item, dict):
+            continue
+        parts = item.get("parts")
+        if not isinstance(parts, list):
+            continue
+        for part in parts:
+            if isinstance(part, dict) and ("inlineData" in part or "fileData" in part):
+                return True
+    return False
+def classify_orchestrator_phase(payload, replan_steps):
+    if not isinstance(payload, dict):
+        return "planner"
+    contents = payload.get("contents")
+    if not isinstance(contents, list) or not contents:
+        return "planner"
+    if payload_has_multimodal_media(payload):
+        return "planner"
+    last_item = contents[-1]
+    if not has_function_response_part(last_item):
+        return "planner"
+    consecutive_tool_turns = 0
+    consecutive_tool_errors = 0
+    counting_errors = True
+    for item in reversed(contents):
+        if has_function_response_part(item):
+            consecutive_tool_turns += 1
+            if counting_errors:
+                if content_has_tool_error(item):
+                    consecutive_tool_errors += 1
+                else:
+                    counting_errors = False
+            continue
+        if isinstance(item, dict) and item.get("role") == "model":
+            continue
+        break
+    if consecutive_tool_errors >= 2:
+        return "planner"
+    if replan_steps > 0 and consecutive_tool_turns > 0 and (consecutive_tool_turns % replan_steps == 0):
+        return "planner"
+    return "executor"
+def sanitize_cross_model_payload(payload):
+    if not isinstance(payload, dict):
+        return payload
+    cleaned = json.loads(json.dumps(payload))
+    contents = cleaned.get("contents")
+    if not isinstance(contents, list):
+        return cleaned
+    for item in contents:
+        if not isinstance(item, dict):
+            continue
+        parts = item.get("parts")
+        if not isinstance(parts, list) or not parts:
+            continue
+        non_thought_parts = []
+        fallback_text_parts = []
+        for part in parts:
+            if not isinstance(part, dict):
+                non_thought_parts.append(part)
+                continue
+            part.pop("thoughtSignature", None)
+            part.pop("thought_signature", None)
+            if part.get("thought") is True:
+                text_val = part.get("text")
+                if isinstance(text_val, str) and text_val.strip():
+                    fallback_text_parts.append({"text": text_val})
+                continue
+            non_thought_parts.append(part)
+        if non_thought_parts:
+            item["parts"] = non_thought_parts
+        elif fallback_text_parts:
+            item["parts"] = fallback_text_parts[:1]
+    return cleaned
+def resolve_request_route(clean_path, payload, server):
     match = re.match(r"^(/v1beta/models/)([^:?]+)(.*)$", clean_path)
     if not match:
-        return clean_path, "", ""
+        return clean_path, "", "", ""
     prefix, raw_model, suffix = match.groups()
+    if raw_model == VIRTUAL_ORCHESTRATOR_MODEL:
+        planner_model, executor_model = resolve_orchestrator_models(server)
+        phase = classify_orchestrator_phase(payload, server.orchestrator_replan_steps)
+        target_model = planner_model if phase == "planner" else executor_model
+        return f"{prefix}{target_model}{suffix}", target_model, raw_model, phase
     if "/" in raw_model:
-        return clean_path, raw_model, ""
+        return clean_path, raw_model, "", ""
     lowered = raw_model.lower()
     if "lite" in lowered:
         tier = "lite"
@@ -216,7 +350,7 @@ def rewrite_bare_model_path(clean_path, server):
     else:
         tier = "pro"
     resolved_model = resolve_alias_for_tier(tier, server)
-    return f"{prefix}{resolved_model}{suffix}", resolved_model, raw_model
+    return f"{prefix}{resolved_model}{suffix}", resolved_model, raw_model, ""
 def replace_model_in_path(clean_path, new_model):
     match = re.match(r"^(/v1beta/models/)([^:?]+)(.*)$", clean_path)
     if not match:
@@ -229,6 +363,8 @@ def split_model_parts(model_id):
     return "", model_id
 def infer_family_from_id(model_id):
     lowered = model_id.lower()
+    if "hy4" in lowered or "hunyuan" in lowered:
+        return "hunyuan"
     for family in ("claude", "deepseek", "gemini", "gpt", "qwen", "glm", "kimi", "grok"):
         if family in lowered:
             return family
@@ -252,12 +388,12 @@ def get_pure_per_request_price(item):
 def is_price_safe_candidate(item, primary_family, primary_input_price):
     per_req_price = get_pure_per_request_price(item)
     if per_req_price is not None:
-        if primary_family in ("deepseek", "glm", "gemini", "qwen"):
+        if primary_family in FLASH_FAMILIES:
             return per_req_price <= 30.0
         return per_req_price <= 60.0
     pricing = item.get("pricing", {}) or {}
     input_price = pricing.get("input")
-    if primary_family in ("deepseek", "glm", "gemini", "qwen"):
+    if primary_family in FLASH_FAMILIES:
         if input_price is not None and float(input_price) > 0:
             return float(input_price) <= 1000.0
         return True
@@ -320,7 +456,7 @@ def build_failover_candidates(primary_model, server):
                 per_req_same_base.append(entry)
             elif candidate_family == primary_family and (entry_id in per_req_ids or entry_id in selected_ids):
                 per_req_same_family.append(entry)
-            elif primary_is_per_req and primary_family in ("deepseek", "glm", "gemini", "qwen") and candidate_family in ("deepseek", "glm", "gemini", "qwen") and entry_id in per_req_ids:
+            elif primary_is_per_req and primary_family in FLASH_FAMILIES and candidate_family in FLASH_FAMILIES and entry_id in per_req_ids:
                 per_req_other_flash.append(entry)
         else:
             if candidate_base == primary_base:
@@ -536,6 +672,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(encoded)
     def do_GET(self):
         if self.path == "/health":
+            planner_model, executor_model = resolve_orchestrator_models(self.server)
             self.send_json(200, {
                 "status": "ok",
                 "upstream": self.server.upstream_base,
@@ -553,6 +690,12 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                     "flash": resolve_alias_for_tier("flash", self.server),
                     "pro": resolve_alias_for_tier("pro", self.server),
                 },
+                "orchestrator": {
+                    "model": VIRTUAL_ORCHESTRATOR_MODEL,
+                    "planner": planner_model,
+                    "executor": executor_model,
+                    "replan_steps": self.server.orchestrator_replan_steps,
+                },
             })
             return
         if self.path == "/stats":
@@ -563,7 +706,14 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_json(200, snapshot)
             return
         if self.path.startswith("/v1beta/models"):
-            models_list = []
+            planner_model, executor_model = resolve_orchestrator_models(self.server)
+            models_list = [{
+                "name": f"models/{VIRTUAL_ORCHESTRATOR_MODEL}",
+                "displayName": f"Orchestrator ({planner_model} -> {executor_model})",
+                "inputTokenLimit": 128000,
+                "outputTokenLimit": 65536,
+                "supportedGenerationMethods": ["generateContent", "streamGenerateContent"],
+            }]
             if os.path.isfile(DEFAULT_CACHE_PATH):
                 try:
                     with open(DEFAULT_CACHE_PATH, "r", encoding="utf-8") as handle:
@@ -579,7 +729,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                                 "supportedGenerationMethods": ["generateContent", "streamGenerateContent"],
                             })
                 except Exception:
-                    models_list = []
+                    pass
             self.send_json(200, {"models": models_list})
             return
         self.send_json(404, {"error": {"message": "Not found"}})
@@ -587,13 +737,27 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         raw_body = self.rfile.read(length) if length > 0 else b"{}"
         clean_path = normalize_path(self.path)
-        clean_path, model_name, original_model = rewrite_bare_model_path(clean_path, self.server)
         if ":countTokens" in clean_path:
             self.send_json(200, {"totalTokens": max(1, len(raw_body) // 4)})
             return
+        try:
+            payload = normalize_gemini_payload(json.loads(raw_body.decode("utf-8")))
+        except Exception as err:
+            with STATS_LOCK:
+                STATS["requests_total"] += 1
+                STATS["requests_error"] += 1
+            record_error("unknown", 400, f"Invalid JSON request: {err}", "")
+            self.send_json(400, {"error": {"message": f"Invalid JSON: {err}"}})
+            return
+        clean_path, model_name, original_model, orchestrator_phase = resolve_request_route(clean_path, payload, self.server)
+        if orchestrator_phase:
+            payload = sanitize_cross_model_payload(payload)
         with STATS_LOCK:
             STATS["requests_total"] += 1
-            if original_model:
+            if orchestrator_phase:
+                orch_key = f"{orchestrator_phase} -> {model_name}"
+                STATS["orchestrator_routes"][orch_key] = STATS["orchestrator_routes"].get(orch_key, 0) + 1
+            elif original_model:
                 route_key = f"{original_model} -> {model_name}"
                 STATS["alias_routes"][route_key] = STATS["alias_routes"].get(route_key, 0) + 1
         incoming_key = self.headers.get("x-goog-api-key", "").strip()
@@ -603,14 +767,6 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 STATS["requests_error"] += 1
             record_error(model_name or "unknown", 401, "Missing CKEY_API_KEY", original_model)
             self.send_json(401, {"error": {"message": "CKEY_API_KEY is not configured"}})
-            return
-        try:
-            payload = normalize_gemini_payload(json.loads(raw_body.decode("utf-8")))
-        except Exception as err:
-            with STATS_LOCK:
-                STATS["requests_error"] += 1
-            record_error(model_name or "unknown", 400, f"Invalid JSON request: {err}", original_model)
-            self.send_json(400, {"error": {"message": f"Invalid JSON: {err}"}})
             return
         is_stream = ":streamGenerateContent" in clean_path
         response, error_code, error_body, served_model = self.forward_with_resilience(clean_path, model_name, bearer_key, payload)
@@ -699,11 +855,13 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             error_body = err.read()
             if err.code == 400:
                 err_text = error_body.decode("utf-8", "replace").lower()
-                if any(token in err_text for token in ("thinking", "thinkingconfig", "thinkingbudget")):
-                    gen_cfg = payload.get("generationConfig")
-                    if isinstance(gen_cfg, dict) and "thinkingConfig" in gen_cfg:
-                        stripped_payload = json.loads(json.dumps(payload))
-                        stripped_payload.get("generationConfig", {}).pop("thinkingConfig", None)
+                if any(token in err_text for token in ("thinking", "thinkingconfig", "thinkingbudget", "thought_signature", "thoughtsignature")):
+                    stripped_payload = sanitize_cross_model_payload(payload)
+                    gen_cfg = stripped_payload.get("generationConfig")
+                    removed_thinking = isinstance(gen_cfg, dict) and "thinkingConfig" in gen_cfg
+                    if removed_thinking:
+                        gen_cfg.pop("thinkingConfig", None)
+                    if removed_thinking or stripped_payload != payload:
                         return self.send_single_attempt(upstream_url, model_name, bearer_key, stripped_payload)
             return None, err.code, error_body, err.code in RETRYABLE_STATUS_CODES, retry_after
         except (TimeoutError, socket.timeout) as err:
@@ -730,10 +888,12 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         saw_retryable = False
         last_retry_after = 0.0
         primary_was_cooling = primary_model not in ready_candidates
+        primary_family = infer_family_from_id(primary_model)
         for candidate in ready_candidates:
             candidate_path = replace_model_in_path(clean_path, candidate) if candidate != primary_model else clean_path
             upstream_url = self.server.upstream_base + candidate_path
-            response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, candidate, bearer_key, payload)
+            candidate_payload = sanitize_cross_model_payload(payload) if (candidate != primary_model and infer_family_from_id(candidate) != primary_family) else payload
+            response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, candidate, bearer_key, candidate_payload)
             if response is not None:
                 clear_model_cooldown(candidate)
                 if candidate != primary_model:
@@ -761,7 +921,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 time.sleep(TRANSIENT_BACKOFF_SECONDS[0])
                 with STATS_LOCK:
                     STATS["requests_retried"] += 1
-                response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, candidate, bearer_key, payload)
+                response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, candidate, bearer_key, candidate_payload)
                 if response is not None:
                     clear_model_cooldown(candidate)
                     if candidate != primary_model:
@@ -809,7 +969,8 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                     STATS["rate_limit_waits"] += 1
             target_path = replace_model_in_path(clean_path, target_model) if target_model != primary_model else clean_path
             upstream_url = self.server.upstream_base + target_path
-            response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, target_model, bearer_key, payload)
+            target_payload = sanitize_cross_model_payload(payload) if (target_model != primary_model and infer_family_from_id(target_model) != primary_family) else payload
+            response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, target_model, bearer_key, target_payload)
             if response is not None:
                 clear_model_cooldown(target_model)
                 if target_model != primary_model:
@@ -843,6 +1004,9 @@ def main():
     server.lite_model = config["lite_model"]
     server.flash_model = config["flash_model"]
     server.pro_model = config["pro_model"]
+    server.orchestrator_planner = config["orchestrator_planner"]
+    server.orchestrator_executor = config["orchestrator_executor"]
+    server.orchestrator_replan_steps = config["orchestrator_replan_steps"]
     def handle_signal(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, handle_signal)

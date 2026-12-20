@@ -24,6 +24,10 @@ EXCLUDED_NAME_PATTERNS = ("uncensored", "-jb", "jailbreak", "nsfw")
 DEFAULT_MAX_CONTEXT = 256000
 MIN_MAX_CONTEXT = 64000
 MAX_MAX_CONTEXT = 1000000
+SCHEMA_VERSION = 2
+VIRTUAL_ORCHESTRATOR_MODEL = "ckey-orchestrator"
+FALLBACK_PLANNER_MODEL = "sypham98/claude-opus-5"
+FALLBACK_EXECUTOR_MODEL = "dungcsnd113/deepseek-v4.1-flash-1214"
 GUARANTEED_FALLBACK_IDS = (
     "sypham98/claude-opus-5",
     "rouyea98/claude-opus-5-5",
@@ -134,8 +138,8 @@ def fetch_catalog_metadata():
         f"{CKEY_CATALOG_BASE_URL}?cap=tool_calls&family=glm&per_page=40",
     ]
     merged = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
-        futures = {executor.submit(http_get_json, url, None, 20): url for url in queries}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+        futures = {executor.submit(http_get_json, url, None, 12): url for url in queries}
         for future in concurrent.futures.as_completed(futures):
             try:
                 payload = future.result()
@@ -186,6 +190,8 @@ def infer_family(model_id, catalog_info):
     if catalog_info and catalog_info.get("family"):
         return catalog_info["family"]
     lowered = model_id.lower()
+    if "hy4" in lowered or "hunyuan" in lowered:
+        return "hunyuan"
     for family in ("claude", "deepseek", "gemini", "gpt", "qwen", "glm", "kimi", "grok"):
         if family in lowered:
             return family
@@ -404,7 +410,56 @@ def build_custom_model_entry(item, rank, rank_width, max_context_cap):
             "zeroShotCapable": True,
         },
     }
-def build_settings_payload(selected_models, base_settings_path, max_context_cap):
+def resolve_orchestrator_entry(selected_models, per_request_models, env_path, max_context_cap):
+    file_values = load_env_file(env_path)
+    def pick_env(name):
+        return os.environ.get(name, "").strip() or file_values.get(name, "").strip()
+    by_id = {}
+    for entry in per_request_models + selected_models:
+        entry_id = str(entry.get("id") or "").strip()
+        if entry_id and entry_id not in by_id:
+            by_id[entry_id] = entry
+    planner_id = pick_env("AGY_CKEY_ORCHESTRATOR_PLANNER") or pick_env("AGY_CKEY_PRO_MODEL")
+    if not planner_id:
+        for item in selected_models:
+            if item.get("family") == "claude":
+                planner_id = item["id"]
+                break
+    if not planner_id:
+        planner_id = selected_models[0]["id"] if selected_models else FALLBACK_PLANNER_MODEL
+    executor_id = pick_env("AGY_CKEY_ORCHESTRATOR_EXECUTOR") or pick_env("AGY_CKEY_FLASH_MODEL")
+    if not executor_id:
+        if per_request_models:
+            executor_id = per_request_models[0]["id"]
+        else:
+            for item in selected_models:
+                if item.get("per_request_price") is not None:
+                    executor_id = item["id"]
+                    break
+    if not executor_id:
+        executor_id = selected_models[0]["id"] if selected_models else FALLBACK_EXECUTOR_MODEL
+    planner_ctx = int((by_id.get(planner_id) or {}).get("context") or 0)
+    executor_ctx = int((by_id.get(executor_id) or {}).get("context") or 0)
+    planner_base = planner_ctx if planner_ctx >= MIN_MAX_CONTEXT else 128000
+    executor_base = executor_ctx if executor_ctx >= MIN_MAX_CONTEXT else 128000
+    max_tokens = min(planner_base, executor_base, max_context_cap)
+    label = f"CKEY 00 [ORCHESTRATOR] {planner_id} -> {executor_id}"
+    return planner_id, executor_id, "ckey-00-orchestrator", {
+        "modelName": f"gemini-api://{VIRTUAL_ORCHESTRATOR_MODEL}",
+        "label": label,
+        "maxTokens": max_tokens,
+        "toolFormatterType": "TOOL_FORMATTER_TYPE_NONE",
+        "modelFeatures": {
+            "supportsImages": True,
+            "supportsVideo": False,
+            "supportsPdf": True,
+            "supportsAudio": False,
+            "supportsToolCalls": True,
+            "supportsThinking": True,
+            "zeroShotCapable": True,
+        },
+    }
+def build_settings_payload(selected_models, per_request_models, base_settings_path, output_settings_path, env_path, max_context_cap):
     base = {}
     if os.path.isfile(base_settings_path):
         try:
@@ -412,7 +467,16 @@ def build_settings_payload(selected_models, base_settings_path, max_context_cap)
                 base = json.load(handle)
         except Exception:
             base = {}
+    existing_model = ""
+    if os.path.isfile(output_settings_path):
+        try:
+            with open(output_settings_path, "r", encoding="utf-8") as handle:
+                existing_model = str(json.load(handle).get("model") or "")
+        except Exception:
+            existing_model = ""
     custom_models = {}
+    planner_id, executor_id, orch_key, orch_entry = resolve_orchestrator_entry(selected_models, per_request_models, env_path, max_context_cap)
+    custom_models[orch_key] = orch_entry
     default_label = ""
     rank_width = max(2, len(str(len(selected_models))))
     for rank, item in enumerate(selected_models, 1):
@@ -420,7 +484,9 @@ def build_settings_payload(selected_models, base_settings_path, max_context_cap)
         custom_models[key_slug] = model_entry
         if not default_label and item.get("per_request_price") is not None:
             default_label = model_entry["label"]
-    if not default_label and custom_models:
+    if existing_model.startswith("CKEY 00 [ORCHESTRATOR]"):
+        default_label = orch_entry["label"]
+    elif not default_label and custom_models:
         default_label = next(iter(custom_models.values()))["label"]
     merged = {
         "modelProvider": "gemini",
@@ -437,7 +503,7 @@ def build_settings_payload(selected_models, base_settings_path, max_context_cap)
     for preserved_key in ("trustedWorkspaces", "colorScheme", "lightColorScheme", "darkColorScheme"):
         if preserved_key in base:
             merged[preserved_key] = base[preserved_key]
-    return merged
+    return merged, {"planner": planner_id, "executor": executor_id, "label": orch_entry["label"]}
 def write_json_atomic(path, payload):
     parent = os.path.dirname(path)
     if parent:
@@ -447,12 +513,14 @@ def write_json_atomic(path, payload):
         json.dump(payload, handle, indent=2, ensure_ascii=False)
         handle.write("\n")
     os.replace(tmp_path, path)
-def is_cache_fresh(cache_path, max_age_seconds, now_ts, expected_max_context):
-    if max_age_seconds <= 0 or not os.path.isfile(cache_path):
+def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, expected_max_context):
+    if max_age_seconds <= 0 or not os.path.isfile(cache_path) or not os.path.isfile(output_settings_path):
         return False
     try:
         with open(cache_path, "r", encoding="utf-8") as handle:
             cache = json.load(handle)
+        if int(cache.get("schema_version") or 0) != SCHEMA_VERSION:
+            return False
         if int(cache.get("max_context_cap") or 0) != int(expected_max_context):
             return False
         generated_at = float(cache.get("generated_at", 0))
@@ -462,15 +530,23 @@ def is_cache_fresh(cache_path, max_age_seconds, now_ts, expected_max_context):
             ends_at = int(item.get("pricing", {}).get("sale_ends_at") or 0)
             if ends_at > 0 and ends_at <= now_ts:
                 return False
+        with open(output_settings_path, "r", encoding="utf-8") as handle:
+            settings_data = json.load(handle)
+        if "ckey-00-orchestrator" not in settings_data.get("customModelsConfig", {}).get("customModels", {}):
+            return False
         return bool(cache.get("selected_models"))
     except Exception:
         return False
-def render_deals_table(selected_models, now_ts):
+def render_deals_table(selected_models, now_ts, orchestrator_info=None):
     lines = [
         "CKEY Active Deals & Curated Models for agy-ckey",
+    ]
+    if isinstance(orchestrator_info, dict) and orchestrator_info.get("planner") and orchestrator_info.get("executor"):
+        lines.append(f"Orchestrator (CKEY 00): planner={orchestrator_info['planner']} -> executor={orchestrator_info['executor']}")
+    lines.extend([
         "# | Model | Sale | Price | CacheRead | Success/Uptime | p50/p95 | Remaining",
         "--- | --- | --- | --- | --- | --- | --- | ---",
-    ]
+    ])
     for rank, item in enumerate(selected_models, 1):
         pricing = item.get("pricing", {}) or {}
         sale = f"-{int(item['active_sale_percent'])}%" if item["active_sale_percent"] > 0 else "0%"
@@ -577,18 +653,19 @@ def main():
     parser.add_argument("--limit", type=int, default=14)
     parser.add_argument("--max-context", type=int, default=0)
     parser.add_argument("--refresh-if-stale", type=int, default=0)
+    parser.add_argument("--fast-sync", action="store_true")
     parser.add_argument("--include-all", action="store_true")
     parser.add_argument("--print-table", action="store_true")
     parser.add_argument("--write-report", default="")
     args = parser.parse_args()
     now_ts = time.time()
     max_context_cap = resolve_max_context(args.max_context, args.env_file)
-    if args.refresh_if_stale > 0 and os.path.isfile(args.output_settings) and is_cache_fresh(args.cache_file, args.refresh_if_stale, now_ts, max_context_cap):
+    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap):
         if args.print_table or args.write_report:
             with open(args.cache_file, "r", encoding="utf-8") as handle:
                 cached = json.load(handle)
             if args.print_table:
-                print(render_deals_table(cached.get("selected_models", []), now_ts))
+                print(render_deals_table(cached.get("selected_models", []), now_ts, cached.get("orchestrator")))
             if args.write_report:
                 write_survey_report(args.write_report, cached, now_ts)
         return 0
@@ -597,7 +674,16 @@ def main():
         print(f"ERROR: CKEY_API_KEY is missing. Set it in env or {args.env_file}.", file=sys.stderr)
         return 1
     try:
-        v1_payload = http_get_json(CKEY_API_MODELS_URL, headers={"Authorization": f"Bearer {api_key}"}, timeout_seconds=25)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+            v1_future = executor.submit(http_get_json, CKEY_API_MODELS_URL, {"Authorization": f"Bearer {api_key}"}, 15)
+            cat_future = executor.submit(fetch_catalog_metadata)
+            lb_future = None if args.fast_sync else executor.submit(fetch_leaderboards)
+            v1_payload = v1_future.result()
+            catalog_map = cat_future.result()
+            if lb_future is not None:
+                lb_models_map, lb_models_rows, lb_providers_rows = lb_future.result()
+            else:
+                lb_models_map, lb_models_rows, lb_providers_rows = {}, [], []
     except urllib.error.HTTPError as err:
         print(f"ERROR: CKEY /v1/models returned HTTP {err.code}", file=sys.stderr)
         return 1
@@ -605,8 +691,6 @@ def main():
         print(f"ERROR: Failed to fetch CKEY /v1/models: {err}", file=sys.stderr)
         return 1
     raw_models = v1_payload.get("data", []) or []
-    catalog_map = fetch_catalog_metadata()
-    lb_models_map, lb_models_rows, lb_providers_rows = fetch_leaderboards()
     candidates = []
     for raw in raw_models:
         model_id = raw.get("id", "").strip()
@@ -636,18 +720,21 @@ def main():
     selected_models = select_curated_models(candidates, max(1, args.limit))
     per_request_models = [item for item in candidates if is_verified_per_request_candidate(item)]
     per_request_models.sort(key=lambda item: (item["per_request_price"], -item["score"], item["id"]))
-    capacity_map = fetch_capacity_for_models([item["id"] for item in selected_models])
-    for item in selected_models:
-        if item["id"] in capacity_map:
-            item["capacity"] = capacity_map[item["id"]]
-    settings_payload = build_settings_payload(selected_models, args.base_settings, max_context_cap)
+    if not args.fast_sync:
+        capacity_map = fetch_capacity_for_models([item["id"] for item in selected_models])
+        for item in selected_models:
+            if item["id"] in capacity_map:
+                item["capacity"] = capacity_map[item["id"]]
+    settings_payload, orchestrator_info = build_settings_payload(selected_models, per_request_models, args.base_settings, args.output_settings, args.env_file, max_context_cap)
     write_json_atomic(args.output_settings, settings_payload)
     active_deals = [item for item in candidates if item["active_sale_percent"] > 0]
     active_deals.sort(key=discount_sort_key)
     cache_payload = {
+        "schema_version": SCHEMA_VERSION,
         "generated_at": now_ts,
         "max_context_cap": max_context_cap,
         "total_v1_models": len(raw_models),
+        "orchestrator": orchestrator_info,
         "selected_models": selected_models,
         "per_request_models": per_request_models[:30],
         "active_deals": active_deals[:50],
@@ -656,7 +743,7 @@ def main():
     }
     write_json_atomic(args.cache_file, cache_payload)
     if args.print_table:
-        print(render_deals_table(selected_models, now_ts))
+        print(render_deals_table(selected_models, now_ts, orchestrator_info))
     if args.write_report:
         write_survey_report(args.write_report, cache_payload, now_ts)
     return 0
