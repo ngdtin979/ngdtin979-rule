@@ -44,8 +44,9 @@ Lưu ý cấu hình thực tế:
 - **Sửa lỗi treo pipe Ubuntu 26.04 (`uutils coreutils`):** nếu `/usr/bin/tail` trỏ tới `uutils/tail` và có `/usr/bin/gnutail`, tạo symlink `/usr/local/bin/tail -> /usr/bin/gnutail` để các lệnh pipe (`... | tail`) không treo vô thời hạn trong PRoot.
 - **Ổn định nền Android:** cấp quyền pin không hạn chế cho Termux và dùng `termux-wake-lock` cho phiên chạy dài.
 
-## 4. Tùy chọn CKEY BYOK cho Antigravity CLI (Chỉ dùng khi được yêu cầu)
+## 4. Tuy chon CKEY Proxy cho Antigravity CLI (`agy-ckey`)
 
-Antigravity CLI hỗ trợ trỏ API Gemini tương thích về CKEY (`https://api.xah.io`) khi người dùng muốn chạy không cần tài khoản Google:
-- Không ghi đè thiết lập này vào `settings.json` trừ khi người dùng yêu cầu rõ.
-- Nếu cần bật: đặt `"modelProvider": "gemini"` trong `~/.gemini/antigravity-cli/settings.json`, khai báo `customModelsConfig` với tiền tố `gemini-api://https://api.xah.io/models/<model>`, và export `GEMINI_API_KEY="<CKEY_API_KEY>"`, `GOOGLE_GEMINI_BASE_URL="https://api.xah.io"`.
+Antigravity CLI (`agy 1.6.1`) co the dung truc tiep API key CKEY (`https://api.xah.io`) qua proxy chuan hoa noi bo `127.0.0.1:18789` va bo tu dong dien uu dai (`AGY_CKEY_PROXY.md`) ma khong lam mat dang nhap Google Account goc:
+- Giu nguyen `~/.gemini/antigravity-cli/settings.json` cho tai khoan Google.
+- Dung lenh `agy-ckey` (cau hinh tach biet tai `/root/.config/agy-ckey-proxy/settings.json`, key luu `chmod 600` tai `/root/.config/agy-ckey-proxy/env`).
+- Chay `agy-ckey sync` de tu dong quet uu dai live tu `api.xah.io/v1/models` + `ckey.vn` va dien danh sach model vao `agy-ckey`.

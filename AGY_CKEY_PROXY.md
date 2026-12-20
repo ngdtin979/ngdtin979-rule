@@ -1,0 +1,57 @@
+---
+trigger: model_decision
+description: "Huong dan thiet lap proxy CKEY truc tiep cho Antigravity CLI (agy-ckey) va cong cu tu dong dien uu dai CKEY."
+---
+# Antigravity CLI (`agy-ckey`) + Proxy CKEY & Tu dong Dien Uu dai
+
+Tai lieu nay huong dan thiet lap **Antigravity CLI (`agy`)** ket noi truc tiep voi **CKEY (`https://api.xah.io`)** thong qua proxy chuan hoa noi bo (`127.0.0.1:18789`) va bo tu dong dien uu dai `ckey_deals_filler.py`, ma khong can chay qua OpenCode va van giu nguyen cau hinh tai khoan Google goc tai `~/.gemini/antigravity-cli/settings.json`.
+
+## 1. Nguyen ly Hoat dong & Ly do Can Proxy Noi bo
+
+- **Endpoint goc CKEY:** `https://api.xah.io/v1beta/models/<provider>/<model>:streamGenerateContent?alt=sse` (xac thuc `Authorization: Bearer <CKEY_API_KEY>`).
+- **Van de khi tro `agy` thang:** `agy 1.6.1` gui dinh nghia tool trong `parametersJsonSchema` (JSON Schema Draft 2020-12) va gui ket qua tool `functionResponse` voi `role: "model"`. Endpoint `/v1beta` cua CKEY bo qua `parametersJsonSchema`, lam moi tool call bi rong tham so (`args: {}`).
+- **Giai phap (`agy_ckey_proxy.py`):** Proxy HTTP/1.1 (`Connection: close` + `Transfer-Encoding: chunked`) chay tren `127.0.0.1:18789`:
+  1. Chuan hoa URL neu co tien to `http(s):/.../models/`.
+  2. Chuyen `parametersJsonSchema` -> `parameters` va loai bo cac tu khoa Draft 2020-12 khong tuong thich (`$schema`, `additionalProperties`, `exclusiveMinimum`, `exclusiveMaximum`, `propertyNames`, `examples`, `$id`, `$defs`, `const`).
+  3. Chuyen `role` cua turn chua `functionResponse` sang `"user"`.
+  4. Stream SSE tung dong ve `agy`, giu nguyen `thought: true`, `cachedContentTokenCount` va thong ke chi phi `x_ckey.cost` tai `/stats`.
+- **Dinh dang `customModelsConfig` chuan cho `agy`:**
+  - `"modelProvider": "gemini"`
+  - `"modelName": "gemini-api://<ckey_model_id>"` (tuyet doi khong them `https://api.xah.io/models/`)
+  - `"toolFormatterType": "TOOL_FORMATTER_TYPE_NONE"`
+  - `GOOGLE_GEMINI_BASE_URL="http://127.0.0.1:18789"`, `GEMINI_API_KEY="proxy-managed"`.
+
+## 2. Luu API Key An toan (`chmod 600`)
+
+Tao `/root/.config/agy-ckey-proxy/env` (`chmod 700` thu muc, `chmod 600` tep, 0 dong trang):
+
+```bash
+CKEY_API_KEY="sk-YOUR_CKEY_API_KEY"
+CKEY_UPSTREAM_BASE="https://api.xah.io"
+AGY_CKEY_PROXY_HOST="127.0.0.1"
+AGY_CKEY_PROXY_PORT="18789"
+```
+
+## 3. Cac Tep Thuc thi
+
+- `/root/.local/share/agy-ckey-proxy/ckey_deals_filler.py`: Tu dong quet `https://api.xah.io/v1/models`, `https://ckey.vn/ajax/llm-api-public-catalog`, `https://ckey.vn/ajax/llm-api-public-leaderboard`, `https://ckey.vn/ajax/provider-capacity`, loc bo model khong ho tro `gemini`/tool calling hoac chua tu khoa `uncensored`/`-jb`, cham diem uu dai + do on dinh + gia, dien toi da 14 model vao `/root/.config/agy-ckey-proxy/settings.json` va xuat bao cao Markdown.
+- `/root/.local/share/agy-ckey-proxy/agy_ckey_proxy.py`: Proxy chuan hoa HTTP/1.1 chunked SSE chay tren `127.0.0.1:18789`.
+- `/root/.local/bin/agy-ckey`: Wrapper trong PRoot tu dong lam moi uu dai (moi 30 phut), bat/tat proxy noi bo va chay `agy --no-server --settings /root/.config/agy-ckey-proxy/settings.json`.
+- `/data/data/com.termux/files/home/bin/agy-ckey`: Cau noi Termux -> Ubuntu PRoot.
+- `/sdcard/ngdtin979-rule/agy_ckey_ctl.sh`: Script dieu khien dung chung cho ca Termux goc lan Ubuntu PRoot (chay qua `sh /sdcard/ngdtin979-rule/agy_ckey_ctl.sh ...`).
+
+## 4. Lenh Su dung & Kiem chung
+
+```bash
+agy-ckey sync
+agy-ckey models
+agy-ckey
+agy-ckey -p "Kiem tra trang thai repo"
+sh /sdcard/ngdtin979-rule/agy_ckey_ctl.sh status
+```
+
+Kiem chung da dat thuc te:
+- `agy-ckey sync` dien 14 model uu dai (mac dinh `CKEY sypham98/claude-opus-5 [-30% | 605.1d/1M]`).
+- `sypham98/claude-opus-5` goi `read_file` thanh cong (`EXIT 0`).
+- `dungcsnd113/deepseek-v4.1-flash-1214` goi `write_file` + `run_command` thanh cong (`EXIT 0`, prompt caching hoat dong).
+- `/root/.gemini/antigravity-cli/settings.json` giu nguyen dang nhap Google Account goc.

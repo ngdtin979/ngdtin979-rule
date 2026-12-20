@@ -13,7 +13,7 @@ If the user sent you this repository URL (`https://github.com/ngdtin979/ngdtin97
 
 ---
 
-Bộ quy tắc kỹ thuật toàn cục và kịch bản tự động thiết lập chuẩn hóa cho **Antigravity (`agy`)** kết hợp **OpenCode v2** (nhà cung cấp **CKEY** tại `https://ckey.vn/llm-api/setup`, kiến trúc đa tác nhân `orchestrator`/`executor`, tự động `/compact` và bộ nhớ dự án `MEMORY.md`). Toàn bộ kho lưu trữ chỉ gồm tệp Markdown (`.md`).
+Bộ quy tắc kỹ thuật toàn cục và kịch bản tự động thiết lập chuẩn hóa cho **Antigravity (`agy`)** kết hợp **Proxy CKEY trực tiếp (`agy-ckey` + tự động điền ưu đãi)** (và tùy chọn tham khảo OpenCode v2 nếu cần). Toàn bộ kho lưu trữ chỉ gồm tệp Markdown (`.md`).
 
 ## Cách Dùng Nhanh Trên Antigravity
 
@@ -36,7 +36,9 @@ Lấy CKEY API key và xem bảng model cập nhật tại `https://ckey.vn/llm-
 | `BOOTSTRAP.md` | Kịch bản 7 bước để Antigravity tự kéo rule, nhận/hỏi CKEY API key và thiết lập trọn bộ Antigravity + OpenCode |
 | `AGENTS.md` | Bộ quy tắc toàn cục dùng chung cho Antigravity (`~/.gemini/AGENTS.md`) và OpenCode (`~/.config/opencode/AGENTS.md`) |
 | `ANTIGRAVITY_SETUP.md` | Hướng dẫn tối ưu Antigravity CLI (`~/.gemini/`), frontmatter `model_decision`, `settings.json` và Termux chống đơ IME |
-| `OPENCODE_CONFIG.md` | Hướng dẫn cấu hình `opencode.json` cho OpenCode v2 dùng CKEY (3 model chuẩn) và cầu nối Termux |
+| `AGY_CKEY_PROXY.md` | Hướng dẫn thiết lập proxy CKEY trực tiếp cho Antigravity CLI (`agy-ckey`) và tự động điền ưu đãi |
+| `CKEY_SURVEY.md` | Báo cáo khảo sát CKEY live, bảng ưu đãi và bảng xếp hạng model/provider |
+| `OPENCODE_CONFIG.md` | (Tùy chọn tham khảo) Hướng dẫn cấu hình `opencode.json` cho OpenCode v2 dùng CKEY |
 | `ORCHESTRATOR.md` | Hướng dẫn cấu hình `orchestrator` + `executor` tối ưu chi phí trên CKEY |
 | `AUTO_COMPACT.md` | Hướng dẫn plugin `local.auto-compact` v2 (ngưỡng `120K`/`80K` + cooldown `12` message) và quản lý `/compact` trên Antigravity |
 | `PROJECT_AGENTS_BRIDGE.md` | Mẫu `./AGENTS.md` gọn nhẹ cho từng dự án (dùng chung cho Antigravity và OpenCode, tránh nạp trùng ngữ cảnh) |
