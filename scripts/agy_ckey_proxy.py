@@ -30,8 +30,8 @@ MAX_RECENT_ERRORS = 20
 VIRTUAL_ORCHESTRATOR_MODEL = "ckey-orchestrator"
 DEFAULT_ORCHESTRATOR_REPLAN_STEPS = 6
 FLASH_FAMILIES = ("deepseek", "glm", "gemini", "qwen", "hunyuan")
-FALLBACK_LITE_MODEL = "dungcsnd113/deepseek-v4.1-flash-1214"
-FALLBACK_PRO_MODEL = "sypham98/claude-opus-5"
+FALLBACK_LITE_MODEL = "thanhnhan9023/gemini-3.7-flash-high"
+FALLBACK_PRO_MODEL = "thanhnhan9023/gemini-4-neon"
 STRIP_SCHEMA_KEYS = {
     "$schema",
     "additionalProperties",
@@ -182,19 +182,38 @@ def load_catalog_snapshot():
                 if model_id:
                     flash_candidate = model_id
                     break
+            if not flash_candidate and selected_models:
+                flash_candidate = str(selected_models[0].get("id") or "").strip()
             for item in selected_models:
                 model_id = str(item.get("id") or "").strip()
                 family = str(item.get("family") or "").strip().lower()
-                if not model_id:
-                    continue
-                if not flash_candidate and ("flash" in model_id.lower() or family in FLASH_FAMILIES):
-                    flash_candidate = model_id
-                if not pro_candidate and family == "claude":
+                if model_id and family == "claude":
                     pro_candidate = model_id
-                if flash_candidate and pro_candidate:
                     break
-            if not flash_candidate and selected_models:
-                flash_candidate = str(selected_models[0].get("id") or "").strip()
+            if not pro_candidate and selected_models:
+                tier_order = (("neon", 0), ("carbon", 1), ("argon", 2), ("hydrogen", 3), ("helium", 4), ("pro", 5))
+                eligible_pro = []
+                for item in selected_models:
+                    model_id = str(item.get("id") or "").strip()
+                    if not model_id:
+                        continue
+                    per_req = item.get("per_request_price")
+                    pricing = item.get("pricing", {}) or {}
+                    input_price = pricing.get("input")
+                    if per_req is not None and float(per_req) > 100.0:
+                        continue
+                    if per_req is None and input_price is not None and float(input_price) > 5000.0:
+                        continue
+                    lowered = model_id.lower()
+                    tier_rank = 6
+                    for token, rank in tier_order:
+                        if token in lowered:
+                            tier_rank = rank
+                            break
+                    eligible_pro.append((tier_rank, float(input_price or 0.0), float(pricing.get("output") or 0.0), model_id))
+                if eligible_pro:
+                    eligible_pro.sort()
+                    pro_candidate = eligible_pro[0][3]
             if not pro_candidate and selected_models:
                 pro_candidate = str(selected_models[0].get("id") or "").strip()
         except Exception:
@@ -386,20 +405,29 @@ def get_pure_per_request_price(item):
     if min_charge is not None and float(min_charge) > 0 and not has_input_fee and not has_output_fee:
         return float(min_charge)
     return None
-def is_price_safe_candidate(item, primary_family, primary_input_price):
+def is_flash_tier_model(model_id, family):
+    lowered = str(model_id or "").lower()
+    if family == "gemini":
+        return "flash" in lowered or "lite" in lowered
+    if family in ("deepseek", "glm", "qwen", "hunyuan"):
+        return "pro" not in lowered and "max" not in lowered
+    return "flash" in lowered or "lite" in lowered
+def is_price_safe_candidate(item, primary_model, primary_family, primary_input_price):
     per_req_price = get_pure_per_request_price(item)
+    primary_is_flash = is_flash_tier_model(primary_model, primary_family)
     if per_req_price is not None:
-        if primary_family in FLASH_FAMILIES:
-            return per_req_price <= 30.0
-        return per_req_price <= 60.0
+        if primary_is_flash:
+            return per_req_price <= 60.0
+        return per_req_price <= 100.0
     pricing = item.get("pricing", {}) or {}
     input_price = pricing.get("input")
-    if primary_family in FLASH_FAMILIES:
+    if primary_is_flash:
         if input_price is not None and float(input_price) > 0:
-            return float(input_price) <= 1000.0
+            ceiling = max(1500.0, primary_input_price * 2.0) if primary_input_price > 0 else 1500.0
+            return float(input_price) <= ceiling
         return True
     if input_price is not None and float(input_price) > 0:
-        ceiling = max(2500.0, primary_input_price * 2.0) if primary_input_price > 0 else 2500.0
+        ceiling = max(4500.0, primary_input_price * 2.0) if primary_input_price > 0 else 4500.0
         return float(input_price) <= ceiling
     return True
 def candidate_cost_rank(item):
@@ -447,7 +475,7 @@ def build_failover_candidates(primary_model, server):
         catalog_info = entry.get("catalog", {}) or {}
         if catalog_info and (not catalog_info.get("supports_gemini", True) or not catalog_info.get("supports_tools", True)):
             continue
-        if not is_price_safe_candidate(entry, primary_family, primary_input_price):
+        if not is_price_safe_candidate(entry, primary_model, primary_family, primary_input_price):
             continue
         _, candidate_base = split_model_parts(entry_id)
         candidate_family = str(entry.get("family") or infer_family_from_id(entry_id)).lower()
@@ -457,7 +485,7 @@ def build_failover_candidates(primary_model, server):
                 per_req_same_base.append(entry)
             elif candidate_family == primary_family and (entry_id in per_req_ids or entry_id in selected_ids):
                 per_req_same_family.append(entry)
-            elif primary_is_per_req and primary_family in FLASH_FAMILIES and candidate_family in FLASH_FAMILIES and entry_id in per_req_ids:
+            elif primary_is_per_req and is_flash_tier_model(primary_model, primary_family) and is_flash_tier_model(entry_id, candidate_family) and entry_id in per_req_ids:
                 per_req_other_flash.append(entry)
         else:
             if candidate_base == primary_base:

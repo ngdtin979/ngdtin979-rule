@@ -24,10 +24,11 @@ EXCLUDED_NAME_PATTERNS = ("uncensored", "-jb", "jailbreak", "nsfw")
 DEFAULT_MAX_CONTEXT = 256000
 MIN_MAX_CONTEXT = 64000
 MAX_MAX_CONTEXT = 1000000
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+DEFAULT_MODEL_FAMILY = "gemini"
 VIRTUAL_ORCHESTRATOR_MODEL = "ckey-orchestrator"
-FALLBACK_PLANNER_MODEL = "sypham98/claude-opus-5"
-FALLBACK_EXECUTOR_MODEL = "dungcsnd113/deepseek-v4.1-flash-1214"
+FALLBACK_PLANNER_MODEL = "thanhnhan9023/gemini-4-neon"
+FALLBACK_EXECUTOR_MODEL = "thanhnhan9023/gemini-3.7-flash-high"
 GUARANTEED_FALLBACK_IDS = (
     "sypham98/claude-opus-5",
     "rouyea98/claude-opus-5-5",
@@ -67,6 +68,13 @@ def resolve_max_context(cli_value, env_path):
         except ValueError:
             pass
     return DEFAULT_MAX_CONTEXT
+def resolve_model_family(cli_value, env_path):
+    raw = str(cli_value or "").strip()
+    if not raw:
+        raw = os.environ.get("AGY_CKEY_MODEL_FAMILY", "").strip() or load_env_file(env_path).get("AGY_CKEY_MODEL_FAMILY", "").strip()
+    if not raw:
+        return DEFAULT_MODEL_FAMILY
+    return raw.lower()
 def http_get_json(url, headers=None, timeout_seconds=20):
     request_headers = {"User-Agent": "agy-ckey-deals-filler/1.0"}
     if headers:
@@ -127,7 +135,26 @@ def parse_catalog_cards(cards_html):
             "featured": attrs.get("featured") == "1",
         }
     return parsed
-def fetch_catalog_metadata():
+def fetch_catalog_metadata(model_family=DEFAULT_MODEL_FAMILY):
+    if model_family == "gemini":
+        merged = {}
+        try:
+            first_payload = http_get_json(f"{CKEY_CATALOG_BASE_URL}?family=gemini&per_page=100", timeout_seconds=12)
+            merged.update(parse_catalog_cards(first_payload.get("cards_html", "")))
+            page_count = int(first_payload.get("page_count") or 1)
+            if page_count > 1:
+                extra_pages = range(2, min(page_count, 3) + 1)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+                    futures = [executor.submit(http_get_json, f"{CKEY_CATALOG_BASE_URL}?family=gemini&per_page=100&page={page}", None, 12) for page in extra_pages]
+                    for future in concurrent.futures.as_completed(futures):
+                        try:
+                            payload = future.result()
+                            merged.update(parse_catalog_cards(payload.get("cards_html", "")))
+                        except Exception:
+                            continue
+        except Exception:
+            pass
+        return merged
     queries = [
         f"{CKEY_CATALOG_BASE_URL}?sale=1&per_page=100",
         f"{CKEY_CATALOG_BASE_URL}?free=1&per_page=100",
@@ -245,7 +272,7 @@ def get_pure_per_request_price(pricing):
     return None
 def is_verified_per_request_candidate(item):
     price = item.get("per_request_price")
-    if price is None or price <= 0 or price > 35.0:
+    if price is None or price <= 0 or price > 60.0:
         return False
     catalog_info = item.get("catalog", {}) or {}
     if not catalog_info:
@@ -263,6 +290,46 @@ def menu_sort_key(item):
     if per_req_price is not None:
         return (0, per_req_price, -item["active_sale_percent"], -item["score"], item["id"])
     return (1, -item["active_sale_percent"], -item["score"], 0.0, item["id"])
+def price_asc_sort_key(item):
+    pricing = item.get("pricing", {}) or {}
+    per_req = item.get("per_request_price")
+    input_price = pricing.get("input")
+    output_price = pricing.get("output")
+    min_charge = pricing.get("min_charge_per_request")
+    if per_req is not None:
+        return (1, float(per_req), -item["active_sale_percent"], -item["score"], item["id"])
+    if input_price is not None and float(input_price) > 0:
+        return (2, float(input_price), float(output_price or 0.0), float(min_charge or 0.0), item["id"])
+    if min_charge is not None and float(min_charge) > 0:
+        return (1, float(min_charge), -item["active_sale_percent"], -item["score"], item["id"])
+    return (0, 0.0, 0.0, 0.0, item["id"])
+def pick_best_planner_model(selected_models, fallback_model):
+    for item in selected_models:
+        if item.get("family") == "claude":
+            return item["id"]
+    tier_order = (("neon", 0), ("carbon", 1), ("argon", 2), ("hydrogen", 3), ("helium", 4), ("pro", 5))
+    eligible = []
+    for item in selected_models:
+        per_req = item.get("per_request_price")
+        pricing = item.get("pricing", {}) or {}
+        input_price = pricing.get("input")
+        if per_req is not None and float(per_req) > 100.0:
+            continue
+        if per_req is None and input_price is not None and float(input_price) > 5000.0:
+            continue
+        lowered = item["id"].lower()
+        tier_rank = 6
+        for token, rank in tier_order:
+            if token in lowered:
+                tier_rank = rank
+                break
+        eligible.append((tier_rank, price_asc_sort_key(item), item["id"]))
+    if eligible:
+        eligible.sort(key=lambda row: (row[0], row[1]))
+        return eligible[0][2]
+    if selected_models:
+        return selected_models[0]["id"]
+    return fallback_model
 def format_remaining_time(sale_ends_at, now_ts):
     if not sale_ends_at or sale_ends_at <= 0:
         return "Khong gioi han"
@@ -326,7 +393,10 @@ def score_candidate(entry, now_ts):
     if cache_read is not None and float(cache_read) <= 500.0:
         value_bonus += 8.0
     return sale_percent * 1.4 + family_weight + (success_rate - 90.0) * 1.5 + (uptime_rate - 95.0) + rank_bonus + value_bonus
-def select_curated_models(candidates, limit):
+def select_curated_models(candidates, limit, model_family=DEFAULT_MODEL_FAMILY):
+    if model_family != "all":
+        ordered = sorted(candidates, key=price_asc_sort_key)
+        return ordered[:limit]
     selected = []
     seen = set()
     def add_if_valid(item):
@@ -386,8 +456,10 @@ def build_custom_model_entry(item, rank, rank_width, max_context_cap):
     else:
         price_tag = "free"
     rank_text = f"{rank:0{rank_width}d}"
-    sale_text = f"-{int(sale_percent)}%" if sale_percent > 0 else "0%"
-    label = f"CKEY {rank_text} [{sale_text} | {price_tag}] {model_id}"
+    if sale_percent > 0:
+        label = f"CKEY {rank_text} [-{int(sale_percent)}% | {price_tag}] {model_id}"
+    else:
+        label = f"CKEY {rank_text} [{price_tag}] {model_id}"
     raw_context = int(item.get("context") or 0)
     base_context = raw_context if raw_context >= MIN_MAX_CONTEXT else 128000
     max_tokens = min(base_context, max_context_cap)
@@ -421,12 +493,7 @@ def resolve_orchestrator_entry(selected_models, per_request_models, env_path, ma
             by_id[entry_id] = entry
     planner_id = pick_env("AGY_CKEY_ORCHESTRATOR_PLANNER") or pick_env("AGY_CKEY_PRO_MODEL")
     if not planner_id:
-        for item in selected_models:
-            if item.get("family") == "claude":
-                planner_id = item["id"]
-                break
-    if not planner_id:
-        planner_id = selected_models[0]["id"] if selected_models else FALLBACK_PLANNER_MODEL
+        planner_id = pick_best_planner_model(selected_models, FALLBACK_PLANNER_MODEL)
     executor_id = pick_env("AGY_CKEY_ORCHESTRATOR_EXECUTOR") or pick_env("AGY_CKEY_FLASH_MODEL")
     if not executor_id:
         if per_request_models:
@@ -478,16 +545,19 @@ def build_settings_payload(selected_models, per_request_models, base_settings_pa
     planner_id, executor_id, orch_key, orch_entry = resolve_orchestrator_entry(selected_models, per_request_models, env_path, max_context_cap)
     custom_models[orch_key] = orch_entry
     default_label = ""
+    first_model_label = ""
     rank_width = max(2, len(str(len(selected_models))))
     for rank, item in enumerate(selected_models, 1):
         key_slug, model_entry = build_custom_model_entry(item, rank, rank_width, max_context_cap)
         custom_models[key_slug] = model_entry
+        if not first_model_label:
+            first_model_label = model_entry["label"]
         if not default_label and item.get("per_request_price") is not None:
             default_label = model_entry["label"]
     if existing_model.startswith("CKEY 00 [ORCHESTRATOR]"):
         default_label = orch_entry["label"]
-    elif not default_label and custom_models:
-        default_label = next(iter(custom_models.values()))["label"]
+    elif not default_label and first_model_label:
+        default_label = first_model_label
     merged = {
         "modelProvider": "gemini",
         "model": default_label,
@@ -513,7 +583,7 @@ def write_json_atomic(path, payload):
         json.dump(payload, handle, indent=2, ensure_ascii=False)
         handle.write("\n")
     os.replace(tmp_path, path)
-def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, expected_max_context):
+def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, expected_max_context, expected_model_family=DEFAULT_MODEL_FAMILY):
     if max_age_seconds <= 0 or not os.path.isfile(cache_path) or not os.path.isfile(output_settings_path):
         return False
     try:
@@ -522,6 +592,8 @@ def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, ex
         if int(cache.get("schema_version") or 0) != SCHEMA_VERSION:
             return False
         if int(cache.get("max_context_cap") or 0) != int(expected_max_context):
+            return False
+        if str(cache.get("model_family") or "").strip().lower() != expected_model_family:
             return False
         generated_at = float(cache.get("generated_at", 0))
         if now_ts - generated_at > max_age_seconds:
@@ -650,7 +722,8 @@ def main():
     parser.add_argument("--output-settings", default=DEFAULT_OUTPUT_SETTINGS)
     parser.add_argument("--cache-file", default=DEFAULT_CACHE_PATH)
     parser.add_argument("--base-settings", default=DEFAULT_BASE_SETTINGS)
-    parser.add_argument("--limit", type=int, default=14)
+    parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--family", default="")
     parser.add_argument("--max-context", type=int, default=0)
     parser.add_argument("--refresh-if-stale", type=int, default=0)
     parser.add_argument("--fast-sync", action="store_true")
@@ -660,7 +733,8 @@ def main():
     args = parser.parse_args()
     now_ts = time.time()
     max_context_cap = resolve_max_context(args.max_context, args.env_file)
-    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap):
+    model_family = resolve_model_family(args.family, args.env_file)
+    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap, model_family):
         if args.print_table or args.write_report:
             with open(args.cache_file, "r", encoding="utf-8") as handle:
                 cached = json.load(handle)
@@ -676,7 +750,7 @@ def main():
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
             v1_future = executor.submit(http_get_json, CKEY_API_MODELS_URL, {"Authorization": f"Bearer {api_key}"}, 15)
-            cat_future = executor.submit(fetch_catalog_metadata)
+            cat_future = executor.submit(fetch_catalog_metadata, model_family)
             lb_future = None if args.fast_sync else executor.submit(fetch_leaderboards)
             v1_payload = v1_future.result()
             catalog_map = cat_future.result()
@@ -699,6 +773,12 @@ def main():
         catalog_info = catalog_map.get(model_id, {})
         if is_excluded_model(model_id, catalog_info, args.include_all):
             continue
+        family = infer_family(model_id, catalog_info)
+        if model_family != "all":
+            if family != model_family:
+                continue
+            if model_family == "gemini" and "gemini" not in model_id.lower():
+                continue
         pricing = raw.get("pricing", {}) or {}
         sale_percent = float(pricing.get("sale_percent") or 0)
         sale_ends_at = int(pricing.get("sale_ends_at") or 0)
@@ -710,14 +790,14 @@ def main():
             "pricing": pricing,
             "per_request_price": get_pure_per_request_price(pricing),
             "active_sale_percent": active_sale_percent,
-            "family": infer_family(model_id, catalog_info),
+            "family": family,
             "catalog": catalog_info,
             "leaderboard": lb_models_map.get(model_id, {}),
         }
         entry["score"] = score_candidate(entry, now_ts)
         candidates.append(entry)
-    candidates.sort(key=menu_sort_key)
-    selected_models = select_curated_models(candidates, max(1, args.limit))
+    candidates.sort(key=price_asc_sort_key if model_family != "all" else menu_sort_key)
+    selected_models = select_curated_models(candidates, max(1, args.limit), model_family)
     per_request_models = [item for item in candidates if is_verified_per_request_candidate(item)]
     per_request_models.sort(key=lambda item: (item["per_request_price"], -item["score"], item["id"]))
     if not args.fast_sync:
@@ -733,6 +813,7 @@ def main():
         "schema_version": SCHEMA_VERSION,
         "generated_at": now_ts,
         "max_context_cap": max_context_cap,
+        "model_family": model_family,
         "total_v1_models": len(raw_models),
         "orchestrator": orchestrator_info,
         "selected_models": selected_models,

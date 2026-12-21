@@ -38,6 +38,7 @@ CALLER_PRO_MODEL="${AGY_CKEY_PRO_MODEL:-}"
 CALLER_ORCH_PLANNER="${AGY_CKEY_ORCHESTRATOR_PLANNER:-}"
 CALLER_ORCH_EXECUTOR="${AGY_CKEY_ORCHESTRATOR_EXECUTOR:-}"
 CALLER_ORCH_REPLAN_STEPS="${AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS:-}"
+CALLER_MODEL_FAMILY="${AGY_CKEY_MODEL_FAMILY:-}"
 CALLER_SYNC_TTL="${AGY_CKEY_SYNC_TTL_SECONDS:-}"
 CALLER_SYNC_TIMEOUT="${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-}"
 if [ -f "${ENV_FILE}" ]; then
@@ -62,6 +63,7 @@ fi
 [ -n "${CALLER_ORCH_PLANNER}" ] && AGY_CKEY_ORCHESTRATOR_PLANNER="${CALLER_ORCH_PLANNER}"
 [ -n "${CALLER_ORCH_EXECUTOR}" ] && AGY_CKEY_ORCHESTRATOR_EXECUTOR="${CALLER_ORCH_EXECUTOR}"
 [ -n "${CALLER_ORCH_REPLAN_STEPS}" ] && AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS="${CALLER_ORCH_REPLAN_STEPS}"
+[ -n "${CALLER_MODEL_FAMILY}" ] && AGY_CKEY_MODEL_FAMILY="${CALLER_MODEL_FAMILY}"
 [ -n "${CALLER_SYNC_TTL}" ] && AGY_CKEY_SYNC_TTL_SECONDS="${CALLER_SYNC_TTL}"
 [ -n "${CALLER_SYNC_TIMEOUT}" ] && AGY_CKEY_SYNC_TIMEOUT_SECONDS="${CALLER_SYNC_TIMEOUT}"
 PROXY_HOST="${AGY_CKEY_PROXY_HOST:-127.0.0.1}"
@@ -86,6 +88,7 @@ export AGY_CKEY_PROXY_PORT="${PROXY_PORT}"
 [ -n "${AGY_CKEY_ORCHESTRATOR_PLANNER:-}" ] && export AGY_CKEY_ORCHESTRATOR_PLANNER
 [ -n "${AGY_CKEY_ORCHESTRATOR_EXECUTOR:-}" ] && export AGY_CKEY_ORCHESTRATOR_EXECUTOR
 [ -n "${AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS:-}" ] && export AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS
+[ -n "${AGY_CKEY_MODEL_FAMILY:-}" ] && export AGY_CKEY_MODEL_FAMILY
 [ -n "${AGY_CKEY_SYNC_TTL_SECONDS:-}" ] && export AGY_CKEY_SYNC_TTL_SECONDS
 [ -n "${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-}" ] && export AGY_CKEY_SYNC_TIMEOUT_SECONDS
 if [ "${PROXY_PORT}" = "18789" ]; then
@@ -301,6 +304,7 @@ set_api_key() {
     [ -n "${AGY_CKEY_ORCHESTRATOR_PLANNER:-}" ] && printf 'AGY_CKEY_ORCHESTRATOR_PLANNER="%s"\n' "${AGY_CKEY_ORCHESTRATOR_PLANNER}" >>"${temp_env}"
     [ -n "${AGY_CKEY_ORCHESTRATOR_EXECUTOR:-}" ] && printf 'AGY_CKEY_ORCHESTRATOR_EXECUTOR="%s"\n' "${AGY_CKEY_ORCHESTRATOR_EXECUTOR}" >>"${temp_env}"
     [ -n "${AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS:-}" ] && printf 'AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS="%s"\n' "${AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS}" >>"${temp_env}"
+    [ -n "${AGY_CKEY_MODEL_FAMILY:-}" ] && printf 'AGY_CKEY_MODEL_FAMILY="%s"\n' "${AGY_CKEY_MODEL_FAMILY}" >>"${temp_env}"
     [ -n "${AGY_CKEY_SYNC_TTL_SECONDS:-}" ] && printf 'AGY_CKEY_SYNC_TTL_SECONDS="%s"\n' "${AGY_CKEY_SYNC_TTL_SECONDS}" >>"${temp_env}"
     [ -n "${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-}" ] && printf 'AGY_CKEY_SYNC_TIMEOUT_SECONDS="%s"\n' "${AGY_CKEY_SYNC_TIMEOUT_SECONDS}" >>"${temp_env}"
     chmod 600 "${temp_env}"
@@ -351,7 +355,7 @@ Commands:
   logs              Show recent proxy log lines
   help              Show this help
 Default (no command or agy flags):
-  Auto-refresh stale CKEY deals (default 5m TTL, 10s timeout), fill CKEY 00 Orchestrator + /req models, auto --dangerously-skip-permissions, and local proxy.
+  Auto-refresh stale CKEY deals (default 5m TTL, 10s timeout), fill CKEY 00 Orchestrator + Gemini models sorted low-to-high price (AGY_CKEY_MODEL_FAMILY=gemini), auto --dangerously-skip-permissions, and local proxy.
 EOF
 }
 cmd="${1:-}"

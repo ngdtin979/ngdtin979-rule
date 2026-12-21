@@ -41,7 +41,7 @@ AGY_CKEY_PROXY_PORT="18789"
 
 ## 3. Cac Tep Thuc thi (Nguon chuan tai `~/.config/ngdtin979-rule/scripts/`)
 
-- `~/.local/share/agy-ckey-proxy/ckey_deals_filler.py`: Tu dong quet song song `https://api.xah.io/v1/models`, `https://ckey.vn/ajax/llm-api-public-catalog`, `https://ckey.vn/ajax/llm-api-public-leaderboard`, `https://ckey.vn/ajax/provider-capacity`, loc bo model khong ho tro `gemini`/tool calling hoac chua tu khoa `uncensored`/`-jb`, chen `CKEY 00 [ORCHESTRATOR]` o dau menu `/model`, uu tien nhom model `/req` da kiem duyet xep gia **tu be den lon** (mac dinh chon `CKEY 01` `/req` re nhat, giu nguyen lua chon neu dang dung `CKEY 00 [ORCHESTRATOR]`), sau do la nhom model `/1M` uu dai giam dan (`claude`, `gpt`, `deepseek`), dien vao `~/.config/agy-ckey-proxy/settings.json` va xuat bao cao Markdown.
+- `~/.local/share/agy-ckey-proxy/ckey_deals_filler.py`: Tu dong quet song song `https://api.xah.io/v1/models` va `https://ckey.vn/ajax/llm-api-public-catalog`, loc bo model khong ho tro `gemini`/tool calling, `success_rate < 95%`, loai `image`/`embed`/`video`/`tts`/`stt` va tu khoa `uncensored`/`-jb`. Mac dinh (`AGY_CKEY_MODEL_FAMILY=gemini`) chi giu lai cac model **Gemini** hop le va xep gia **tu thap den cao** (`free` -> `/req` tang dan -> `/1M` `input` tang dan), chen `CKEY 00 [ORCHESTRATOR]` thuan Gemini (`gemini-4-neon -> gemini-3.7-flash-high`) o dau menu `/model` (co the dat `AGY_CKEY_MODEL_FAMILY=all` neu muon quay lai che do da ho model).
 - `~/.local/share/agy-ckey-proxy/agy_ckey_proxy.py`: Proxy chuan hoa HTTP/1.1 chunked SSE + Virtual Orchestrator + failover da provider chay tren `127.0.0.1:18789`.
 - `~/.local/bin/agy-ckey`: Wrapper di dong (`$HOME`) tu dong lam moi `/model` dong bo truoc khi mo khi cache qua han (`AGY_CKEY_SYNC_TTL_SECONDS=300`, `AGY_CKEY_SYNC_TIMEOUT_SECONDS=10`, che do `--fast-sync` ~2.5s; fallback ve `settings.json` cu neu mang loi), mac dinh them `--dangerously-skip-permissions`, ho tro lenh `run`, va tu dong bat/tat proxy noi bo.
 - `/data/data/com.termux/files/home/bin/agy-ckey`: (Chi tren Android Termux) Cau noi Termux -> Ubuntu PRoot.
@@ -66,7 +66,7 @@ sh /sdcard/ngdtin979-rule/agy_ckey_ctl.sh status
 - **Zero-Proxy (`TOOL_FORMATTER_TYPE_XML`):** Co the tro thang `GOOGLE_GEMINI_BASE_URL="https://api.xah.io"` va `GEMINI_API_KEY=<CKEY_KEY>` khong can `agy_ckey_proxy.py`, nhung mat tu dong cap nhat uu dai live (danh sach `customModelsConfig` tinh), mat `/stats`, va cham/de timeout hon khi goi nhieu tool lien tiep.
 
 Kiem chung da dat thuc te:
-- `agy-ckey sync` dien `CKEY 00 [ORCHESTRATOR]` + 14 model (uu tien `/req` tu be den lon, mac dinh `CKEY 01` `/req` re nhat).
+- `agy-ckey sync` dien `CKEY 00 [ORCHESTRATOR]` + danh sach model Gemini hop le xep gia tu thap den cao (`AGY_CKEY_MODEL_FAMILY=gemini`).
 - Auto-sync `--fast-sync` khi mo `agy-ckey` dat ~0.36s (cache tuoi) va ~2.44s (khi qua han 300s), giu nguyen lua chon `CKEY 00 [ORCHESTRATOR]` sau khi refresh.
 - Virtual Orchestrator da kiem chung co lap 5 tinh huong: prompt moi -> Planner (da lam sach `thoughtSignature`), `functionResponse` -> Executor + failover 429 sang provider khac, 2 loi tool lien tiep -> Planner, buoc tool thu 6 -> Planner re-plan, va payload anh (`inlineData`) -> Planner.
 - `/root/.gemini/antigravity-cli/settings.json` giu nguyen dang nhap Google Account goc.
