@@ -77,7 +77,9 @@ Luôn cài đặt đầy đủ bộ script di động (`$HOME`-based, 0 dòng tr
    for TARGET_SCRIPT in ~/.local/bin/agy-4gauto ; do
      CARRIAGE_RETURN_COUNT=$(tr -cd '\r' < "${TARGET_SCRIPT}" | wc -c)
      if [ "${CARRIAGE_RETURN_COUNT}" -ne 0 ] ; then
-       sed -i 's/\r$//' "${TARGET_SCRIPT}"
+       tr -d '\r' < "${TARGET_SCRIPT}" > "${TARGET_SCRIPT}.lf"
+       cat "${TARGET_SCRIPT}.lf" > "${TARGET_SCRIPT}"
+       rm -f "${TARGET_SCRIPT}.lf"
        echo "NORMALIZED_CRLF_STRIPPED: ${TARGET_SCRIPT} (${CARRIAGE_RETURN_COUNT} CR truoc khi sua)"
      fi
      CARRIAGE_RETURN_COUNT=$(tr -cd '\r' < "${TARGET_SCRIPT}" | wc -c)
@@ -89,7 +91,7 @@ Luôn cài đặt đầy đủ bộ script di động (`$HOME`-based, 0 dòng tr
    done
    echo "LINE_ENDINGS_OK"
    ```
-   Dùng phép đếm byte CR (`tr -cd '\r' | wc -c`) chứ không dùng `grep $'\r'`, vì grep trên Git Bash mở tệp ở text mode và bỏ qua CR, khiến phép kiểm tra luôn báo sạch giả tạo.
+   Dùng `tr` + `cat >` quen thuộc với POSIX, không dùng `sed -i` vì `sed -i` trên macOS/BSD đòi thêm tham số (`sed -i ''`), và không dùng `mv` vì `mv` sẽ đặt lại mode về 600 làm mất bit thực thi vừa `chmod`. `cat >` giữ nguyên inode và quyền của tệp. Dùng phép đếm byte CR (`tr -cd '\r' | wc -c`) chứ không dùng `grep $'\r'`, vì grep trên Git Bash mở tệp ở text mode, bỏ qua CR và luôn báo sạch giả tạo.
 4. **Trên Windows (PowerShell 5.1) — bắt buộc, không được bỏ qua.** Bộ script POSIX ở mục 1 không chạy được trên Windows: `~/.local/bin/agy-4gauto` là bash script, Windows không có `bash` trong `PATH` (đã kiểm tra: `bash NOT in PATH`) và `python3` trỏ vào Microsoft Store stub. Cài bằng ba tệp `.py`, `.ps1`, `.cmd` vào đúng hai thư mục mà `agy-4gauto.cmd` tìm kiếm:
    ```powershell
    $Repo = Join-Path $env:USERPROFILE ".config\ngdtin979-rule"
@@ -118,13 +120,17 @@ Luôn cài đặt đầy đủ bộ script di động (`$HOME`-based, 0 dòng tr
 
 ## Bước 5: Kiểm chứng Thực tế
 
+**Cổng PASS/FAIL duy nhất là `MODELS_COUNT` trong `key-status`.** Đó là số model thật đã đồng bộ từ `<CKEY_UPSTREAM_BASE>/v1/models` và ghi vào `settings.json`.
+
 - **Nếu đã có CKEY API key:**
   ```bash
   ~/.local/bin/agy-4gauto sync
-  ~/.local/bin/agy-4gauto models
+  ~/.local/bin/agy-4gauto key-status
   ```
   - `agy-4gauto sync` phải in ra bảng model. Nếu trả về `401` hoặc `403`, báo rõ key không hợp lệ và hướng dẫn chạy `/4gauto-api <valid-sk-...>`.
-  - `agy-4gauto models` phải liệt kê danh sách model thật lấy từ `<CKEY_UPSTREAM_BASE>/v1/models`; danh sách rỗng nghĩa là bước sync thất bại.
+  - `key-status` phải báo `KEY_STATUS: configured` và `MODELS_COUNT` lớn hơn 0. `MODELS_COUNT: 0` hoặc `KEY_STATUS: missing` là **FAIL** của bước sync, phải báo lại cho người dùng.
+  - Ngày 2026-12-21, trên máy tác giả với key hợp lệ, `MODELS_COUNT` là `2` (`claude-fable-5-2`, `claude-opus-5-5`). Upstream hiện chỉ trả 2 model, nên con số nhỏ là bình thường, không phải lỗi.
+- **Tuyệt đối không dùng `agy-4gauto models` làm cổng kiểm tra.** Lệnh này chỉ gọi `agy --no-server --settings <proxy settings> models`, và `agy` tự trộn 25 model builtin của chính nó (`gemini-4-neon-*`, `gemini-4-carbon-*`, `gemini-4-hydrogen-*`, `gemini-4-argon-*`, `gemini-3.8-flash-*`, `gemini-3.7-flash-*`, `gemini-3.6-flash-*`, `gemini-3.1-pro-*`) vào danh sách trả về. Vì vậy danh sách **không bao giờ rỗng** kể cả khi proxy chết và key sai; đếm dòng của `models` không chứng minh được gì. Chỉ dùng `models` để xem `agy` sẽ chào những model nào, hiểu rằng builtin luôn xuất hiện.
 - **Nếu chưa có CKEY API key:**
   ```bash
   ~/.local/bin/agy-4gauto key-status
