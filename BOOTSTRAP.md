@@ -72,7 +72,25 @@ Luôn cài đặt đầy đủ bộ script di động (`$HOME`-based, 0 dòng tr
    chmod 755 ~/.local/bin/agy-4gauto
    ```
 2. Bảo đảm `~/.local/bin` nằm trong `PATH` (`~/.bashrc` / `~/.zshrc` nếu chưa có).
-3. Nếu chạy trên Android Termux + Ubuntu PRoot (`/data/data/com.termux/files/home` tồn tại):
+3. **Chuẩn hóa xuống dòng sau khi chép (bắt buộc, không bỏ qua).** Bản clone trên Windows với `core.autocrlf=true` để CRLF trong `scripts/agy-4gauto`. Kernel Linux sau đó không tìm thấy interpreter (`env: 'bash\r': No such file or directory`, exit 127) và `bash -n` báo exit 2. `.gitattributes` đã ép `eol=lf`, nhưng vẫn phải kiểm tra thật sau khi chép:
+   ```bash
+   for TARGET_SCRIPT in ~/.local/bin/agy-4gauto ; do
+     CARRIAGE_RETURN_COUNT=$(tr -cd '\r' < "${TARGET_SCRIPT}" | wc -c)
+     if [ "${CARRIAGE_RETURN_COUNT}" -ne 0 ] ; then
+       sed -i 's/\r$//' "${TARGET_SCRIPT}"
+       echo "NORMALIZED_CRLF_STRIPPED: ${TARGET_SCRIPT} (${CARRIAGE_RETURN_COUNT} CR truoc khi sua)"
+     fi
+     CARRIAGE_RETURN_COUNT=$(tr -cd '\r' < "${TARGET_SCRIPT}" | wc -c)
+     if [ "${CARRIAGE_RETURN_COUNT}" -ne 0 ] ; then
+       echo "FAIL: ${TARGET_SCRIPT} van con ${CARRIAGE_RETURN_COUNT} byte CR" >&2
+       exit 1
+     fi
+     bash -n "${TARGET_SCRIPT}" || { echo "FAIL: bash -n loi tren ${TARGET_SCRIPT}" >&2; exit 1; }
+   done
+   echo "LINE_ENDINGS_OK"
+   ```
+   Dùng phép đếm byte CR (`tr -cd '\r' | wc -c`) chứ không dùng `grep $'\r'`, vì grep trên Git Bash mở tệp ở text mode và bỏ qua CR, khiển phép kiểm tra luôn báo sạch giả tạo.
+4. Nếu chạy trên Android Termux + Ubuntu PRoot (`/data/data/com.termux/files/home` tồn tại):
    - Tạo cầu nối `/data/data/com.termux/files/home/bin/agy-4gauto` (`chmod 755`, 0 dòng trắng) theo `ANTIGRAVITY_SETUP.md`.
    - Nếu `/sdcard` ghi được, đồng bộ tài liệu, `skills/4gauto-api/SKILL.md` và `scripts/agy_4gauto_ctl.sh` vào `/sdcard/ngdtin979-rule/` (tuyệt đối không chép `env` hay key ra `/sdcard`).
 
