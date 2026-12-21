@@ -89,8 +89,21 @@ Luôn cài đặt đầy đủ bộ script di động (`$HOME`-based, 0 dòng tr
    done
    echo "LINE_ENDINGS_OK"
    ```
-   Dùng phép đếm byte CR (`tr -cd '\r' | wc -c`) chứ không dùng `grep $'\r'`, vì grep trên Git Bash mở tệp ở text mode và bỏ qua CR, khiển phép kiểm tra luôn báo sạch giả tạo.
-4. Nếu chạy trên Android Termux + Ubuntu PRoot (`/data/data/com.termux/files/home` tồn tại):
+   Dùng phép đếm byte CR (`tr -cd '\r' | wc -c`) chứ không dùng `grep $'\r'`, vì grep trên Git Bash mở tệp ở text mode và bỏ qua CR, khiến phép kiểm tra luôn báo sạch giả tạo.
+4. **Trên Windows (PowerShell 5.1) — bắt buộc, không được bỏ qua.** Bộ script POSIX ở mục 1 không chạy được trên Windows: `~/.local/bin/agy-4gauto` là bash script, Windows không có `bash` trong `PATH` (đã kiểm tra: `bash NOT in PATH`) và `python3` trỏ vào Microsoft Store stub. Cài bằng ba tệp `.py`, `.ps1`, `.cmd` vào đúng hai thư mục mà `agy-4gauto.cmd` tìm kiếm:
+   ```powershell
+   $Repo = Join-Path $env:USERPROFILE ".config\ngdtin979-rule"
+   $ShareDir = Join-Path $env:USERPROFILE ".local\share\agy-4gauto-proxy"
+   $BinDir = Join-Path $env:USERPROFILE ".local\bin"
+   New-Item -ItemType Directory -Force -Path $ShareDir, $BinDir | Out-Null
+   Copy-Item (Join-Path $Repo "scripts\fourgauto_models_filler.py") $ShareDir -Force
+   Copy-Item (Join-Path $Repo "scripts\agy_4gauto_proxy.py") $ShareDir -Force
+   Copy-Item (Join-Path $Repo "scripts\agy-4gauto.ps1") $ShareDir -Force
+   Copy-Item (Join-Path $Repo "scripts\agy-4gauto.cmd") $BinDir -Force
+   ```
+   - `agy-4gauto.cmd` tự tìm `..\share\agy-4gauto-proxy\agy-4gauto.ps1`, nên hai thư mục đích phải đúng như trên.
+   - Bảo đảm `%USERPROFILE%\.local\bin` nằm trong `PATH`, sau đó kiểm tra bằng `agy-4gauto key-status`.
+5. Nếu chạy trên Android Termux + Ubuntu PRoot (`/data/data/com.termux/files/home` tồn tại):
    - Tạo cầu nối `/data/data/com.termux/files/home/bin/agy-4gauto` (`chmod 755`, 0 dòng trắng) theo `ANTIGRAVITY_SETUP.md`.
    - Nếu `/sdcard` ghi được, đồng bộ tài liệu, `skills/4gauto-api/SKILL.md` và `scripts/agy_4gauto_ctl.sh` vào `/sdcard/ngdtin979-rule/` (tuyệt đối không chép `env` hay key ra `/sdcard`).
 
