@@ -10,6 +10,11 @@ Use this skill to manage the API key for `agy-4gauto` without exposing the key i
 
 Determine the user's intent from the arguments passed after `/4gauto-api`:
 
+**Command spelling by platform.** Every command in this skill has two spellings. Use the one that matches the running platform; mixing them fails with exit 127 on Windows.
+
+- Linux, macOS, Termux: `~/.local/bin/agy-4gauto <command>`
+- Windows PowerShell 5.1: `agy-4gauto <command>` (resolves `%USERPROFILE%\.local\bin\agy-4gauto.cmd`; that directory must be on `PATH`)
+
 1. **Key provided (`sk-...`)**:
    - Ensure `~/.local/bin/agy-4gauto` is installed. If missing and `~/.config/ngdtin979-rule/scripts/agy-4gauto` exists, install it with the four commands below. On Windows use the `agy-4gauto.ps1` and `agy-4gauto.cmd` pair instead of the POSIX script:
      ```bash
@@ -34,14 +39,21 @@ Determine the user's intent from the arguments passed after `/4gauto-api`:
      ```bash
      printf '%s\n' '<USER_KEY>' | ~/.local/bin/agy-4gauto set-key
      ```
-   - Verify filled models:
-     ```bash
-     ~/.local/bin/agy-4gauto models
+     ```powershell
+     '<USER_KEY>' | agy-4gauto set-key --no-sync
      ```
+   - Verify filled models with the sync gate, not the model listing:
+     ```bash
+     ~/.local/bin/agy-4gauto key-status
+     ```
+     ```powershell
+     agy-4gauto key-status
+     ```
+     `MODELS_COUNT` greater than 0 means the sync wrote real upstream models. `agy-4gauto models` also prints agy's own 25 builtin models, so a non-empty listing proves nothing about the sync.
    - If `sync` fails with HTTP 401 or 403, inform the user that the provider rejected the key and show `/4gauto-api <valid-sk-...>` (obtain a key at `https://4gauto.fun`).
 
 2. **No argument or `status`**:
-   - Run `~/.local/bin/agy-4gauto key-status` (if installed).
+   - Run `~/.local/bin/agy-4gauto key-status` (`agy-4gauto key-status` on Windows), if installed.
    - Report whether the key is configured or missing, and show concise usage:
      - `/4gauto-api <sk-...>` to save or rotate the API key and sync models
      - `agy-4gauto set-key` in terminal for masked interactive input
@@ -50,10 +62,10 @@ Determine the user's intent from the arguments passed after `/4gauto-api`:
      - Key portal: `https://4gauto.fun` (top-up docs: `https://combackg.fun/api-docs`)
 
 3. **`sync` or `deals`**:
-   - Run `~/.local/bin/agy-4gauto sync` and `~/.local/bin/agy-4gauto models`.
+   - Run `~/.local/bin/agy-4gauto sync` then `~/.local/bin/agy-4gauto key-status` (`agy-4gauto sync` then `agy-4gauto key-status` on Windows) and report the `MODELS_COUNT` value.
 
 4. **`clear` or `remove`**:
-   - Run `~/.local/bin/agy-4gauto clear-key` and confirm removal.
+   - Run `~/.local/bin/agy-4gauto clear-key` (`agy-4gauto clear-key` on Windows) and confirm removal.
 
 ## Security Guardrails
 

@@ -149,6 +149,67 @@ echo "--- installed tree ---"
 find "${HOME}/.gemini" "${HOME}/.local" -type f | sort | while read -r INSTALLED_FILE ; do
   echo "  $(wc -c < "${INSTALLED_FILE}") ${INSTALLED_FILE#${HOME}/}"
 done
+echo "--- regression guard: every command a Windows user is told to run must have a Windows spelling ---"
+AWK_SECTION_PAIRING='
+  BEGIN {
+    known_count = split(known_list, known_array, " ")
+    for (known_index = 1 ; known_index <= known_count ; known_index++) { known_flag[known_array[known_index]] = 1 }
+  }
+  function flush() {
+    split(bash_subcommands, bash_list, " ")
+    split(powershell_subcommands, powershell_list, " ")
+    for (bash_index in bash_list) {
+      if (bash_list[bash_index] == "") { continue }
+      found = 0
+      for (powershell_index in powershell_list) {
+        if (powershell_list[powershell_index] == bash_list[bash_index]) { found = 1 }
+      }
+      if (found == 0) { printf "%s -> %s\n", section_name, bash_list[bash_index] }
+    }
+    bash_subcommands = ""
+    powershell_subcommands = ""
+  }
+  /^## / { flush() ; section_name = $0 ; next }
+  /^[[:space:]]*```bash[[:space:]]*$/ { in_bash = 1 ; next }
+  /^[[:space:]]*```powershell[[:space:]]*$/ { in_powershell = 1 ; next }
+  /^[[:space:]]*```[[:space:]]*$/ { in_bash = 0 ; in_powershell = 0 ; next }
+  {
+    if (in_bash || in_powershell) {
+      line = $0
+      while (match(line, /agy-4gauto[ \t]+[a-z][a-z-]*/)) {
+        token = substr(line, RSTART, RLENGTH)
+        sub(/agy-4gauto[ \t]+/, "", token)
+        if (token in known_flag) {
+          if (in_bash && index(" " bash_subcommands " ", " " token " ") == 0) { bash_subcommands = bash_subcommands " " token }
+          if (in_powershell && index(" " powershell_subcommands " ", " " token " ") == 0) { powershell_subcommands = powershell_subcommands " " token }
+        }
+        line = substr(line, RSTART + RLENGTH)
+      }
+    }
+  }
+  END { flush() }
+'
+UNPAIRED_COMMANDS=$(awk -v known_list=" sync models set-key key-status clear-key start stop restart status stats logs help run " \
+  "${AWK_SECTION_PAIRING}" "${REPO_ROOT}/BOOTSTRAP.md" | sed 's/ -> /: /')
+UNPAIRED_COUNT=$(printf '%s' "${UNPAIRED_COMMANDS}" | grep -c . || true)
+if [ "${UNPAIRED_COUNT}" -eq 0 ]; then
+  pass "every step that runs agy-4gauto in bash also gives the same command for Windows"
+else
+  fail "agy-4gauto command(s) documented in bash with no Windows form in that same step:"
+  printf '%s\n' "${UNPAIRED_COMMANDS}" | while read -r UNPAIRED_LINE ; do
+    echo "  ${UNPAIRED_LINE}" >&2
+  done
+fi
+if grep -q 'agy-4gauto\.cmd' "${REPO_ROOT}/BOOTSTRAP.md" ; then
+  pass "BOOTSTRAP.md names the Windows entry point agy-4gauto.cmd"
+else
+  fail "BOOTSTRAP.md never names agy-4gauto.cmd, so a Windows user has no runnable command"
+fi
+if grep -qi 'exit 127' "${REPO_ROOT}/BOOTSTRAP.md" ; then
+  pass "BOOTSTRAP.md records the measured 127 failure that the Windows form prevents"
+else
+  fail "BOOTSTRAP.md does not record the measured failure mode"
+fi
 echo "--- result ---"
 if [ "${FAILURES}" -eq 0 ]; then
   echo "ALL_CHECKS_PASSED"
