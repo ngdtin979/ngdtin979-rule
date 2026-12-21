@@ -314,9 +314,14 @@ function Set-ApiKey {
     }
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllLines($EnvFile, $envLines, $utf8NoBom)
+    $currentUserIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $envFileAcl = Get-Acl $EnvFile
+    $envFileAcl.SetAccessRuleProtection($true, $false)
+    $envFileAcl.SetAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($currentUserIdentity, "FullControl", "Allow")))
+    Set-Acl -Path $EnvFile -AclObject $envFileAcl
     [Environment]::SetEnvironmentVariable("CKEY_API_KEY", $inputKey, "Process")
     [Environment]::SetEnvironmentVariable("CKEY_UPSTREAM_BASE", $upstreamBase, "Process")
-    Write-Host "CKEY_API_KEY saved (length: $($inputKey.Length)) -> $EnvFile"
+    Write-Host "CKEY_API_KEY saved (length: $($inputKey.Length), ACL: $currentUserIdentity only) -> $EnvFile"
     if (Test-ProxyHealth) {
         if ((Get-RemainingSessionCount) -eq 0) {
             Stop-Proxy
