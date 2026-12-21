@@ -11,13 +11,24 @@ Use this skill to manage the API key for `agy-4gauto` without exposing the key i
 Determine the user's intent from the arguments passed after `/4gauto-api`:
 
 1. **Key provided (`sk-...`)**:
-   - Ensure `~/.local/bin/agy-4gauto` is installed. If missing and `~/.config/ngdtin979-rule/scripts/agy-4gauto` exists, install:
+   - Ensure `~/.local/bin/agy-4gauto` is installed. If missing and `~/.config/ngdtin979-rule/scripts/agy-4gauto` exists, install it with the four commands below. On Windows use the `agy-4gauto.ps1` and `agy-4gauto.cmd` pair instead of the POSIX script:
      ```bash
      mkdir -p ~/.local/share/agy-4gauto-proxy ~/.local/bin
      cp ~/.config/ngdtin979-rule/scripts/fourgauto_models_filler.py ~/.local/share/agy-4gauto-proxy/fourgauto_models_filler.py
      cp ~/.config/ngdtin979-rule/scripts/agy_4gauto_proxy.py ~/.local/share/agy-4gauto-proxy/agy_4gauto_proxy.py
      cp ~/.config/ngdtin979-rule/scripts/agy-4gauto ~/.local/bin/agy-4gauto
      chmod 755 ~/.local/bin/agy-4gauto
+     ```
+     On Windows PowerShell 5.1 the equivalent install is:
+     ```powershell
+     $Repo = Join-Path $env:USERPROFILE ".config\ngdtin979-rule"
+     $ShareDir = Join-Path $env:USERPROFILE ".local\share\agy-4gauto-proxy"
+     $BinDir = Join-Path $env:USERPROFILE ".local\bin"
+     New-Item -ItemType Directory -Force -Path $ShareDir, $BinDir | Out-Null
+     Copy-Item (Join-Path $Repo "scripts\fourgauto_models_filler.py") $ShareDir -Force
+     Copy-Item (Join-Path $Repo "scripts\agy_4gauto_proxy.py") $ShareDir -Force
+     Copy-Item (Join-Path $Repo "scripts\agy-4gauto.ps1") $ShareDir -Force
+     Copy-Item (Join-Path $Repo "scripts\agy-4gauto.cmd") $BinDir -Force
      ```
    - Save the key via stdin (never pass it as a CLI argument so it stays out of process listings):
      ```bash
