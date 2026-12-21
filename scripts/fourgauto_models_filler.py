@@ -8,9 +8,9 @@ import time
 import urllib.error
 import urllib.request
 HOME_DIR = os.path.expanduser("~")
-DEFAULT_ENV_PATH = os.path.join(HOME_DIR, ".config", "agy-ckey-proxy", "env")
-DEFAULT_OUTPUT_SETTINGS = os.path.join(HOME_DIR, ".config", "agy-ckey-proxy", "settings.json")
-DEFAULT_CACHE_PATH = os.path.join(HOME_DIR, ".config", "agy-ckey-proxy", "deals_cache.json")
+DEFAULT_ENV_PATH = os.path.join(HOME_DIR, ".config", "agy-4gauto-proxy", "env")
+DEFAULT_OUTPUT_SETTINGS = os.path.join(HOME_DIR, ".config", "agy-4gauto-proxy", "settings.json")
+DEFAULT_CACHE_PATH = os.path.join(HOME_DIR, ".config", "agy-4gauto-proxy", "deals_cache.json")
 DEFAULT_BASE_SETTINGS = os.path.join(HOME_DIR, ".gemini", "antigravity-cli", "settings.json")
 DEFAULT_UPSTREAM_BASE = "https://4gauto.fun"
 DEFAULT_MAX_CONTEXT = 256000

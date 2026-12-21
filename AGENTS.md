@@ -123,7 +123,7 @@ Cấm nhãn sinh tự động, chú thích văn phong trợ lý ảo, thẻ ẩn
   - Không gọi subagent cho tác vụ chỉ cần 1–3 thao tác đọc/kiểm tra trực tiếp.
   - Trên **Antigravity (`agy`)**: tận dụng Root Rules tại `~/.gemini/AGENTS.md` + `~/.gemini/config/rules/`, Orchestrator gốc (`planner` + `executor`), `invoke_subagent` (`research` cho khảo sát rộng, `self` cho nhánh độc lập) và `agy-ckey` (proxy CKEY trực tiếp + tự động điền ưu đãi).
   - Luôn loại trừ thư mục nặng/hệ thống (`.build-runtime`, `.cache`, `builtin`, `Android/obb`, tệp nhị phân).
-- **Tự kiểm tra & Khởi tạo nếu chưa có (Bootstrap):** Khi người dùng gửi link `https://github.com/ngdtin979/ngdtin979-rule` hoặc khi môi trường thiếu `~/.gemini/AGENTS.md`, `~/.gemini/config/skills/ckey-api/SKILL.md` hay `~/.local/bin/agy-ckey`, chủ động đọc `~/.config/ngdtin979-rule/BOOTSTRAP.md` để cài đặt thẳng Root Rules, global skill `/ckey-api` và `agy-ckey` (không dừng hỏi key; tự nạp nếu đã có hoặc hướng dẫn dùng `/ckey-api <sk-...>`), rồi kiểm chứng thực tế.
+- **Tự kiểm tra & Khởi tạo nếu chưa có (Bootstrap):** Khi người dùng gửi link `https://github.com/ngdtin979/ngdtin979-rule` hoặc khi môi trường thiếu `~/.gemini/AGENTS.md`, `~/.gemini/config/skills/4gauto-api/SKILL.md` hay `~/.local/bin/agy-4gauto`, chủ động đọc `~/.config/ngdtin979-rule/BOOTSTRAP.md` để cài đặt thẳng Root Rules, global skill `/4gauto-api` và `agy-4gauto` (không dừng hỏi key; tự nạp nếu đã có hoặc hướng dẫn dùng `/4gauto-api <sk-...>`), rồi kiểm chứng thực tế.
 - **Nén Ngữ cảnh (`/compact`):** Cập nhật `MEMORY.md` tại chỗ trước khi kết thúc lượt; theo dõi chỉ báo `ctx %` và chủ động chạy `/compact` sau các đợt báo cáo lớn.
 
 ## 8. Ranh giới Đỏ An toàn, Khả năng Hoàn tác & Vệ sinh Bí mật

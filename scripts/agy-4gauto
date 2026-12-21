@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-CONFIG_DIR="${HOME}/.config/agy-ckey-proxy"
-SHARE_DIR="${HOME}/.local/share/agy-ckey-proxy"
+CONFIG_DIR="${HOME}/.config/agy-4gauto-proxy"
+SHARE_DIR="${HOME}/.local/share/agy-4gauto-proxy"
 ENV_FILE="${CONFIG_DIR}/env"
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
-FILLER_SCRIPT="${SHARE_DIR}/ckey_deals_filler.py"
-PROXY_SCRIPT="${SHARE_DIR}/agy_ckey_proxy.py"
+FILLER_SCRIPT="${SHARE_DIR}/fourgauto_models_filler.py"
+PROXY_SCRIPT="${SHARE_DIR}/agy_4gauto_proxy.py"
 if [ -z "${AGY_BIN:-}" ]; then
   AGY_BIN=$(command -v agy 2>/dev/null || true)
 fi
@@ -143,7 +143,7 @@ start_proxy() {
     sleep 0.2
     attempt=$((attempt + 1))
   done
-  echo "ERROR: agy-ckey proxy failed to become healthy on ${PROXY_URL}" >&2
+  echo "ERROR: agy-4gauto proxy failed to become healthy on ${PROXY_URL}" >&2
   return 1
 }
 stop_proxy() {
@@ -374,7 +374,7 @@ set_api_key() {
       stop_proxy
       start_proxy
     else
-      echo "NOTE: Active agy-ckey sessions are using the proxy; run 'agy-ckey restart' once idle."
+      echo "NOTE: Active agy-4gauto sessions are using the proxy; run 'agy-4gauto restart' once idle."
     fi
   fi
   if [ "${run_sync}" -eq 1 ]; then
@@ -396,11 +396,11 @@ clear_api_key() {
 }
 show_help() {
   cat <<'EOF'
-Usage: agy-ckey [command | agy-flags...]
+Usage: agy-4gauto [command | agy-flags...]
 Commands:
-  run               Launch agy-ckey explicitly (same as default, includes --dangerously-skip-permissions)
+  run               Launch agy-4gauto explicitly (same as default, includes --dangerously-skip-permissions)
   sync | deals      Fetch 100% of /v1/models from upstream into settings.json (no filtering)
-  models            List available models in agy-ckey
+  models            List available models in agy-4gauto
   set-key [sk-...]  Save or update API key (chmod 600, optional --upstream https://4gauto.fun) and sync models
   key-status        Show API key configuration status, proxy status, and model count
   clear-key         Stop proxy and remove saved CKEY_API_KEY env file
@@ -428,17 +428,17 @@ case "${cmd}" in
   start)
     rm -f "${AUTOSTART_FILE}"
     start_proxy
-    echo "agy-ckey proxy started at ${PROXY_URL}"
+    echo "agy-4gauto proxy started at ${PROXY_URL}"
     ;;
   stop)
     stop_proxy
-    echo "agy-ckey proxy stopped"
+    echo "agy-4gauto proxy stopped"
     ;;
   restart)
     rm -f "${AUTOSTART_FILE}"
     stop_proxy
     start_proxy
-    echo "agy-ckey proxy restarted at ${PROXY_URL}"
+    echo "agy-4gauto proxy restarted at ${PROXY_URL}"
     ;;
   status)
     show_status

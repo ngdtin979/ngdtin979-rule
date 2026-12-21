@@ -13,8 +13,8 @@ import time
 import urllib.error
 import urllib.request
 HOME_DIR = os.path.expanduser("~")
-DEFAULT_ENV_PATH = os.path.join(HOME_DIR, ".config", "agy-ckey-proxy", "env")
-DEFAULT_CACHE_PATH = os.path.join(HOME_DIR, ".config", "agy-ckey-proxy", "deals_cache.json")
+DEFAULT_ENV_PATH = os.path.join(HOME_DIR, ".config", "agy-4gauto-proxy", "env")
+DEFAULT_CACHE_PATH = os.path.join(HOME_DIR, ".config", "agy-4gauto-proxy", "deals_cache.json")
 DEFAULT_UPSTREAM_BASE = "https://4gauto.fun"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18789
@@ -1307,7 +1307,7 @@ def main():
         threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
-    print(f"agy-ckey-proxy listening on http://{config['host']}:{config['port']} -> {config['upstream_base']} ({config['upstream_protocol']})", flush=True)
+    print(f"agy-4gauto-proxy listening on http://{config['host']}:{config['port']} -> {config['upstream_base']} ({config['upstream_protocol']})", flush=True)
     try:
         server.serve_forever()
     finally:
