@@ -15,7 +15,7 @@ If the user sent you this repository URL (`https://github.com/ngdtin979/ngdtin97
 
 ---
 
-Bộ quy tắc kỹ thuật toàn cục (Root Rules) và bộ cài đặt tự động cho **Antigravity (`agy`)** kết hợp **Proxy CKEY trực tiếp (`agy-ckey` + tự động điền ưu đãi)** trên Linux, macOS và Android Termux/PRoot.
+Bộ quy tắc kỹ thuật toàn cục (Root Rules) và bộ cài đặt tự động cho **Antigravity (`agy`)** kết hợp **Proxy CKEY trực tiếp (`agy-ckey` + tự động điền ưu đãi)** trên Linux, macOS, Windows (PowerShell) và Android Termux/PRoot.
 
 ## Cách Dùng Nhanh Trên Máy Mới
 
@@ -36,4 +36,4 @@ Lấy API key tại `https://4gauto.fun` (hoặc nạp credit qua `https://comba
 | `AGY_4GAUTO_PROXY.md` | Hướng dẫn thiết lập proxy cho Antigravity CLI (`agy-4gauto`) kết nối `4gauto.fun` |
 | `MEMORY_TEMPLATE.md` | Mẫu chuẩn 6 mục cho tệp `./MEMORY.md` ở thư mục gốc dự án |
 | `skills/4gauto-api/SKILL.md` | Global Skill đăng ký lệnh `/4gauto-api` trong `agy` để lưu/kiểm tra/xóa API key |
-| `scripts/` | Mã nguồn chuẩn di động (`fourgauto_models_filler.py`, `agy_4gauto_proxy.py`, `agy-4gauto`, `agy_4gauto_ctl.sh`) |
+| `scripts/` | Mã nguồn chuẩn di động (`fourgauto_models_filler.py`, `agy_4gauto_proxy.py`, `agy-4gauto`, `agy-4gauto.ps1`, `agy-4gauto.cmd`, `agy_4gauto_ctl.sh`) |
