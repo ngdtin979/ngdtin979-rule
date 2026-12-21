@@ -23,6 +23,7 @@ else
 fi
 CALLER_CKEY_API_KEY="${CKEY_API_KEY:-}"
 CALLER_CKEY_UPSTREAM_BASE="${CKEY_UPSTREAM_BASE:-}"
+CALLER_PROXY_PROTOCOL="${AGY_CKEY_PROTOCOL:-}"
 CALLER_PROXY_HOST="${AGY_CKEY_PROXY_HOST:-}"
 CALLER_PROXY_PORT="${AGY_CKEY_PROXY_PORT:-}"
 CALLER_MAX_CONTEXT="${AGY_CKEY_MAX_CONTEXT:-}"
@@ -35,10 +36,6 @@ CALLER_FALLBACK_MODELS="${AGY_CKEY_FALLBACK_MODELS:-}"
 CALLER_LITE_MODEL="${AGY_CKEY_LITE_MODEL:-}"
 CALLER_FLASH_MODEL="${AGY_CKEY_FLASH_MODEL:-}"
 CALLER_PRO_MODEL="${AGY_CKEY_PRO_MODEL:-}"
-CALLER_ORCH_PLANNER="${AGY_CKEY_ORCHESTRATOR_PLANNER:-}"
-CALLER_ORCH_EXECUTOR="${AGY_CKEY_ORCHESTRATOR_EXECUTOR:-}"
-CALLER_ORCH_REPLAN_STEPS="${AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS:-}"
-CALLER_MODEL_FAMILY="${AGY_CKEY_MODEL_FAMILY:-}"
 CALLER_SYNC_TTL="${AGY_CKEY_SYNC_TTL_SECONDS:-}"
 CALLER_SYNC_TIMEOUT="${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-}"
 if [ -f "${ENV_FILE}" ]; then
@@ -48,6 +45,7 @@ if [ -f "${ENV_FILE}" ]; then
 fi
 [ -n "${CALLER_CKEY_API_KEY}" ] && CKEY_API_KEY="${CALLER_CKEY_API_KEY}"
 [ -n "${CALLER_CKEY_UPSTREAM_BASE}" ] && CKEY_UPSTREAM_BASE="${CALLER_CKEY_UPSTREAM_BASE}"
+[ -n "${CALLER_PROXY_PROTOCOL}" ] && AGY_CKEY_PROTOCOL="${CALLER_PROXY_PROTOCOL}"
 [ -n "${CALLER_PROXY_HOST}" ] && AGY_CKEY_PROXY_HOST="${CALLER_PROXY_HOST}"
 [ -n "${CALLER_PROXY_PORT}" ] && AGY_CKEY_PROXY_PORT="${CALLER_PROXY_PORT}"
 [ -n "${CALLER_MAX_CONTEXT}" ] && AGY_CKEY_MAX_CONTEXT="${CALLER_MAX_CONTEXT}"
@@ -60,10 +58,6 @@ fi
 [ -n "${CALLER_LITE_MODEL}" ] && AGY_CKEY_LITE_MODEL="${CALLER_LITE_MODEL}"
 [ -n "${CALLER_FLASH_MODEL}" ] && AGY_CKEY_FLASH_MODEL="${CALLER_FLASH_MODEL}"
 [ -n "${CALLER_PRO_MODEL}" ] && AGY_CKEY_PRO_MODEL="${CALLER_PRO_MODEL}"
-[ -n "${CALLER_ORCH_PLANNER}" ] && AGY_CKEY_ORCHESTRATOR_PLANNER="${CALLER_ORCH_PLANNER}"
-[ -n "${CALLER_ORCH_EXECUTOR}" ] && AGY_CKEY_ORCHESTRATOR_EXECUTOR="${CALLER_ORCH_EXECUTOR}"
-[ -n "${CALLER_ORCH_REPLAN_STEPS}" ] && AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS="${CALLER_ORCH_REPLAN_STEPS}"
-[ -n "${CALLER_MODEL_FAMILY}" ] && AGY_CKEY_MODEL_FAMILY="${CALLER_MODEL_FAMILY}"
 [ -n "${CALLER_SYNC_TTL}" ] && AGY_CKEY_SYNC_TTL_SECONDS="${CALLER_SYNC_TTL}"
 [ -n "${CALLER_SYNC_TIMEOUT}" ] && AGY_CKEY_SYNC_TIMEOUT_SECONDS="${CALLER_SYNC_TIMEOUT}"
 PROXY_HOST="${AGY_CKEY_PROXY_HOST:-127.0.0.1}"
@@ -75,6 +69,7 @@ export AGY_CKEY_PROXY_HOST="${PROXY_HOST}"
 export AGY_CKEY_PROXY_PORT="${PROXY_PORT}"
 [ -n "${CKEY_API_KEY:-}" ] && export CKEY_API_KEY
 [ -n "${CKEY_UPSTREAM_BASE:-}" ] && export CKEY_UPSTREAM_BASE
+[ -n "${AGY_CKEY_PROTOCOL:-}" ] && export AGY_CKEY_PROTOCOL
 [ -n "${AGY_CKEY_MAX_CONTEXT:-}" ] && export AGY_CKEY_MAX_CONTEXT
 [ -n "${AGY_CKEY_UPSTREAM_TIMEOUT:-}" ] && export AGY_CKEY_UPSTREAM_TIMEOUT
 [ -n "${AGY_CKEY_FAILOVER:-}" ] && export AGY_CKEY_FAILOVER
@@ -85,10 +80,6 @@ export AGY_CKEY_PROXY_PORT="${PROXY_PORT}"
 [ -n "${AGY_CKEY_LITE_MODEL:-}" ] && export AGY_CKEY_LITE_MODEL
 [ -n "${AGY_CKEY_FLASH_MODEL:-}" ] && export AGY_CKEY_FLASH_MODEL
 [ -n "${AGY_CKEY_PRO_MODEL:-}" ] && export AGY_CKEY_PRO_MODEL
-[ -n "${AGY_CKEY_ORCHESTRATOR_PLANNER:-}" ] && export AGY_CKEY_ORCHESTRATOR_PLANNER
-[ -n "${AGY_CKEY_ORCHESTRATOR_EXECUTOR:-}" ] && export AGY_CKEY_ORCHESTRATOR_EXECUTOR
-[ -n "${AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS:-}" ] && export AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS
-[ -n "${AGY_CKEY_MODEL_FAMILY:-}" ] && export AGY_CKEY_MODEL_FAMILY
 [ -n "${AGY_CKEY_SYNC_TTL_SECONDS:-}" ] && export AGY_CKEY_SYNC_TTL_SECONDS
 [ -n "${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-}" ] && export AGY_CKEY_SYNC_TIMEOUT_SECONDS
 if [ "${PROXY_PORT}" = "18789" ]; then
@@ -189,6 +180,35 @@ ensure_settings_ready() {
     python3 "${FILLER_SCRIPT}" --refresh-if-stale "${SYNC_TTL_SECONDS}" --fast-sync >/dev/null 2>&1 || true
   fi
 }
+resolve_launch_model_args() {
+  local raw_model="$1"
+  python3 - "$SETTINGS_FILE" "$raw_model" <<'PYEOF'
+import json, re, sys
+settings_path, raw = sys.argv[1], sys.argv[2]
+custom = {}
+default_model = ""
+try:
+    with open(settings_path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    custom = data.get("customModelsConfig", {}).get("customModels", {}) or {}
+    default_model = str(data.get("model") or "").strip()
+except Exception:
+    pass
+target = raw or default_model
+if not target:
+    sys.exit(0)
+if target.startswith(("gemini-api://", "blade:", "evergreen:", "beyond-api://")):
+    print(target)
+    sys.exit(0)
+if re.match(r"^gemini-[0-9].*-(low|medium|high|xhigh)$", target):
+    print(target)
+    sys.exit(0)
+if target in custom or any(str(v.get("label") or "") == target for v in custom.values()):
+    print(target)
+    sys.exit(0)
+print(f"gemini-api://{target}")
+PYEOF
+}
 launch_agy_ckey() {
   ensure_settings_ready
   mkdir -p "${SESSIONS_DIR}"
@@ -207,12 +227,32 @@ launch_agy_ckey() {
   }
   trap cleanup_proxy EXIT
   local skip_auto_flag=0
+  local has_model_flag=0
+  local expect_model_value=0
+  local rewritten_args=()
   local arg
   for arg in "$@"; do
+    if [ "${expect_model_value}" -eq 1 ]; then
+      rewritten_args+=("$(resolve_launch_model_args "${arg}")")
+      expect_model_value=0
+      continue
+    fi
     case "${arg}" in
+      --model)
+        has_model_flag=1
+        expect_model_value=1
+        rewritten_args+=("${arg}")
+        ;;
+      --model=*)
+        has_model_flag=1
+        rewritten_args+=("--model=$(resolve_launch_model_args "${arg#--model=}")")
+        ;;
       --dangerously-skip-permissions|--help|-h|--version|-v)
         skip_auto_flag=1
-        break
+        rewritten_args+=("${arg}")
+        ;;
+      *)
+        rewritten_args+=("${arg}")
         ;;
     esac
   done
@@ -220,7 +260,14 @@ launch_agy_ckey() {
   if [ "${skip_auto_flag}" -eq 0 ]; then
     extra_flags+=(--dangerously-skip-permissions)
   fi
-  GEMINI_API_KEY="proxy-managed" GOOGLE_GEMINI_BASE_URL="${PROXY_URL}" "${AGY_BIN}" --no-server --settings "${SETTINGS_FILE}" "${extra_flags[@]}" "$@"
+  if [ "${has_model_flag}" -eq 0 ] && [ "${skip_auto_flag}" -eq 0 ]; then
+    local default_launch_model
+    default_launch_model=$(resolve_launch_model_args "")
+    if [ -n "${default_launch_model}" ]; then
+      extra_flags+=(--model "${default_launch_model}")
+    fi
+  fi
+  GEMINI_API_KEY="proxy-managed" GOOGLE_GEMINI_BASE_URL="${PROXY_URL}" "${AGY_BIN}" --no-server --settings "${SETTINGS_FILE}" "${extra_flags[@]}" "${rewritten_args[@]}"
 }
 show_status() {
   if is_proxy_healthy; then
@@ -241,10 +288,20 @@ show_status() {
 set_api_key() {
   local run_sync=1
   local positional_key=""
+  local cli_upstream=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --no-sync)
         run_sync=0
+        shift
+        ;;
+      --upstream)
+        shift
+        cli_upstream="${1:-}"
+        shift || true
+        ;;
+      --upstream=*)
+        cli_upstream="${1#--upstream=}"
         shift
         ;;
       *)
@@ -281,7 +338,9 @@ set_api_key() {
     echo "ERROR: CKEY API key format is invalid." >&2
     return 1
   fi
-  local upstream_base="${CKEY_UPSTREAM_BASE:-https://api.xah.io}"
+  local upstream_base="${cli_upstream:-${CALLER_CKEY_UPSTREAM_BASE:-https://4gauto.fun}}"
+  upstream_base="${upstream_base%/}"
+  upstream_base="${upstream_base%/v1}"
   local proxy_host="${AGY_CKEY_PROXY_HOST:-127.0.0.1}"
   local proxy_port="${AGY_CKEY_PROXY_PORT:-18789}"
   (
@@ -291,6 +350,7 @@ set_api_key() {
     local temp_env="${ENV_FILE}.tmp.$$"
     printf 'CKEY_API_KEY="%s"\nCKEY_UPSTREAM_BASE="%s"\nAGY_CKEY_PROXY_HOST="%s"\nAGY_CKEY_PROXY_PORT="%s"\n' \
       "${input_key}" "${upstream_base}" "${proxy_host}" "${proxy_port}" >"${temp_env}"
+    [ -n "${AGY_CKEY_PROTOCOL:-}" ] && printf 'AGY_CKEY_PROTOCOL="%s"\n' "${AGY_CKEY_PROTOCOL}" >>"${temp_env}"
     [ -n "${AGY_CKEY_MAX_CONTEXT:-}" ] && printf 'AGY_CKEY_MAX_CONTEXT="%s"\n' "${AGY_CKEY_MAX_CONTEXT}" >>"${temp_env}"
     [ -n "${AGY_CKEY_UPSTREAM_TIMEOUT:-}" ] && printf 'AGY_CKEY_UPSTREAM_TIMEOUT="%s"\n' "${AGY_CKEY_UPSTREAM_TIMEOUT}" >>"${temp_env}"
     [ -n "${AGY_CKEY_FAILOVER:-}" ] && printf 'AGY_CKEY_FAILOVER="%s"\n' "${AGY_CKEY_FAILOVER}" >>"${temp_env}"
@@ -301,16 +361,13 @@ set_api_key() {
     [ -n "${AGY_CKEY_LITE_MODEL:-}" ] && printf 'AGY_CKEY_LITE_MODEL="%s"\n' "${AGY_CKEY_LITE_MODEL}" >>"${temp_env}"
     [ -n "${AGY_CKEY_FLASH_MODEL:-}" ] && printf 'AGY_CKEY_FLASH_MODEL="%s"\n' "${AGY_CKEY_FLASH_MODEL}" >>"${temp_env}"
     [ -n "${AGY_CKEY_PRO_MODEL:-}" ] && printf 'AGY_CKEY_PRO_MODEL="%s"\n' "${AGY_CKEY_PRO_MODEL}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_ORCHESTRATOR_PLANNER:-}" ] && printf 'AGY_CKEY_ORCHESTRATOR_PLANNER="%s"\n' "${AGY_CKEY_ORCHESTRATOR_PLANNER}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_ORCHESTRATOR_EXECUTOR:-}" ] && printf 'AGY_CKEY_ORCHESTRATOR_EXECUTOR="%s"\n' "${AGY_CKEY_ORCHESTRATOR_EXECUTOR}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS:-}" ] && printf 'AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS="%s"\n' "${AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_MODEL_FAMILY:-}" ] && printf 'AGY_CKEY_MODEL_FAMILY="%s"\n' "${AGY_CKEY_MODEL_FAMILY}" >>"${temp_env}"
     [ -n "${AGY_CKEY_SYNC_TTL_SECONDS:-}" ] && printf 'AGY_CKEY_SYNC_TTL_SECONDS="%s"\n' "${AGY_CKEY_SYNC_TTL_SECONDS}" >>"${temp_env}"
     [ -n "${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-}" ] && printf 'AGY_CKEY_SYNC_TIMEOUT_SECONDS="%s"\n' "${AGY_CKEY_SYNC_TIMEOUT_SECONDS}" >>"${temp_env}"
     chmod 600 "${temp_env}"
     mv -f "${temp_env}" "${ENV_FILE}"
   )
   export CKEY_API_KEY="${input_key}"
+  export CKEY_UPSTREAM_BASE="${upstream_base}"
   echo "CKEY_API_KEY saved (length: ${#input_key}, mode 600) -> ${ENV_FILE}"
   if is_proxy_healthy; then
     if [ "$(count_remaining_sessions)" -eq 0 ]; then
@@ -342,10 +399,10 @@ show_help() {
 Usage: agy-ckey [command | agy-flags...]
 Commands:
   run               Launch agy-ckey explicitly (same as default, includes --dangerously-skip-permissions)
-  sync | deals      Fetch latest CKEY active deals, fill settings.json, and write survey report
-  models            List filled CKEY models available in agy-ckey
-  set-key [sk-...]  Save or update CKEY_API_KEY securely (chmod 600) and sync deals
-  key-status        Show CKEY_API_KEY configuration status, proxy status, and model count
+  sync | deals      Fetch 100% of /v1/models from upstream into settings.json (no filtering)
+  models            List available models in agy-ckey
+  set-key [sk-...]  Save or update API key (chmod 600, optional --upstream https://4gauto.fun) and sync models
+  key-status        Show API key configuration status, proxy status, and model count
   clear-key         Stop proxy and remove saved CKEY_API_KEY env file
   start             Start local normalization proxy in background
   stop              Stop background proxy
@@ -355,7 +412,7 @@ Commands:
   logs              Show recent proxy log lines
   help              Show this help
 Default (no command or agy flags):
-  Auto-refresh stale CKEY deals (default 5m TTL, 10s timeout), fill CKEY 00 Orchestrator + Gemini models sorted low-to-high price (AGY_CKEY_MODEL_FAMILY=gemini), auto --dangerously-skip-permissions, and local proxy.
+  Auto-sync 100% /v1/models from upstream (default https://4gauto.fun), resolve --model <id> to custom gemini-api:// automatically, auto --dangerously-skip-permissions, and local Gemini/OpenAI proxy.
 EOF
 }
 cmd="${1:-}"

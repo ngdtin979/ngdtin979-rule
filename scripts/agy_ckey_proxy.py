@@ -15,23 +15,19 @@ import urllib.request
 HOME_DIR = os.path.expanduser("~")
 DEFAULT_ENV_PATH = os.path.join(HOME_DIR, ".config", "agy-ckey-proxy", "env")
 DEFAULT_CACHE_PATH = os.path.join(HOME_DIR, ".config", "agy-ckey-proxy", "deals_cache.json")
-DEFAULT_UPSTREAM_BASE = "https://api.xah.io"
+DEFAULT_UPSTREAM_BASE = "https://4gauto.fun"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18789
 DEFAULT_UPSTREAM_TIMEOUT = 300
 DEFAULT_COOLDOWN_SECONDS = 60
 DEFAULT_MAX_RETRY_WAIT = 45
 DEFAULT_MIN_INTERVAL_MS = 0
-MAX_FAILOVER_CANDIDATES = 5
+MAX_FAILOVER_CANDIDATES = 4
 RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
 TRANSIENT_BACKOFF_SECONDS = (1.5, 3.5)
 RATE_LIMIT_BACKOFF_SECONDS = (4.0, 10.0, 20.0)
 MAX_RECENT_ERRORS = 20
-VIRTUAL_ORCHESTRATOR_MODEL = "ckey-orchestrator"
-DEFAULT_ORCHESTRATOR_REPLAN_STEPS = 6
 FLASH_FAMILIES = ("deepseek", "glm", "gemini", "qwen", "hunyuan")
-FALLBACK_LITE_MODEL = "thanhnhan9023/gemini-3.7-flash-high"
-FALLBACK_PRO_MODEL = "thanhnhan9023/gemini-4-neon"
 STRIP_SCHEMA_KEYS = {
     "$schema",
     "additionalProperties",
@@ -51,6 +47,7 @@ STATS = {
     "requests_retried": 0,
     "rate_limit_waits": 0,
     "sse_comments_filtered": 0,
+    "openai_translations": 0,
     "total_cost_vnd": 0.0,
     "cached_tokens_total": 0,
     "prompt_tokens_total": 0,
@@ -58,19 +55,17 @@ STATS = {
     "by_model": {},
     "alias_routes": {},
     "failover_routes": {},
-    "orchestrator_routes": {},
     "last_error": "",
     "recent_errors": [],
 }
 CATALOG_CACHE_LOCK = threading.Lock()
 CATALOG_CACHE = {
     "mtime": -1.0,
-    "lite": FALLBACK_LITE_MODEL,
-    "flash": FALLBACK_LITE_MODEL,
-    "pro": FALLBACK_PRO_MODEL,
+    "lite": "",
+    "flash": "",
+    "pro": "",
     "selected_models": [],
-    "per_request_models": [],
-    "active_deals": [],
+    "model_map": {},
 }
 COOLDOWN_LOCK = threading.Lock()
 MODEL_COOLDOWNS = {}
@@ -98,6 +93,11 @@ def parse_model_list(raw_value):
         if cleaned and cleaned not in result:
             result.append(cleaned)
     return result
+def normalize_upstream_root(raw_url):
+    cleaned = str(raw_url or "").strip().rstrip("/")
+    if cleaned.endswith("/v1"):
+        cleaned = cleaned[:-3].rstrip("/")
+    return cleaned or DEFAULT_UPSTREAM_BASE
 def load_env_file(env_path):
     values = {}
     if not os.path.isfile(env_path):
@@ -125,7 +125,10 @@ def resolve_setting(name, file_values, default_value=""):
 def resolve_config():
     file_values = load_env_file(DEFAULT_ENV_PATH)
     api_key = resolve_setting("CKEY_API_KEY", file_values)
-    upstream = resolve_setting("CKEY_UPSTREAM_BASE", file_values, DEFAULT_UPSTREAM_BASE)
+    upstream = normalize_upstream_root(resolve_setting("CKEY_UPSTREAM_BASE", file_values, DEFAULT_UPSTREAM_BASE))
+    protocol = resolve_setting("AGY_CKEY_PROTOCOL", file_values, "auto").lower()
+    if protocol not in ("auto", "openai", "gemini"):
+        protocol = "auto"
     host = resolve_setting("AGY_CKEY_PROXY_HOST", file_values, DEFAULT_HOST)
     port = parse_clamped_int(resolve_setting("AGY_CKEY_PROXY_PORT", file_values, str(DEFAULT_PORT)), DEFAULT_PORT, 1024, 65535)
     upstream_timeout = parse_clamped_int(resolve_setting("AGY_CKEY_UPSTREAM_TIMEOUT", file_values, str(DEFAULT_UPSTREAM_TIMEOUT)), DEFAULT_UPSTREAM_TIMEOUT, 30, 900)
@@ -137,12 +140,10 @@ def resolve_config():
     lite_model = resolve_setting("AGY_CKEY_LITE_MODEL", file_values)
     flash_model = resolve_setting("AGY_CKEY_FLASH_MODEL", file_values)
     pro_model = resolve_setting("AGY_CKEY_PRO_MODEL", file_values)
-    orchestrator_planner = resolve_setting("AGY_CKEY_ORCHESTRATOR_PLANNER", file_values)
-    orchestrator_executor = resolve_setting("AGY_CKEY_ORCHESTRATOR_EXECUTOR", file_values)
-    orchestrator_replan_steps = parse_clamped_int(resolve_setting("AGY_CKEY_ORCHESTRATOR_REPLAN_STEPS", file_values, str(DEFAULT_ORCHESTRATOR_REPLAN_STEPS)), DEFAULT_ORCHESTRATOR_REPLAN_STEPS, 2, 30)
     return {
         "api_key": api_key,
-        "upstream_base": upstream.rstrip("/"),
+        "upstream_base": upstream,
+        "upstream_protocol": protocol,
         "host": host,
         "port": port,
         "upstream_timeout": upstream_timeout,
@@ -154,10 +155,15 @@ def resolve_config():
         "lite_model": lite_model,
         "flash_model": flash_model,
         "pro_model": pro_model,
-        "orchestrator_planner": orchestrator_planner,
-        "orchestrator_executor": orchestrator_executor,
-        "orchestrator_replan_steps": orchestrator_replan_steps,
     }
+def infer_family_from_id(model_id):
+    lowered = str(model_id or "").lower()
+    if "hy4" in lowered or "hunyuan" in lowered:
+        return "hunyuan"
+    for family in ("claude", "deepseek", "gemini", "gpt", "qwen", "glm", "kimi", "grok"):
+        if family in lowered:
+            return family
+    return "other"
 def load_catalog_snapshot():
     with CATALOG_CACHE_LOCK:
         try:
@@ -166,65 +172,36 @@ def load_catalog_snapshot():
             return dict(CATALOG_CACHE)
         if mtime == CATALOG_CACHE["mtime"]:
             return dict(CATALOG_CACHE)
+        selected_models = []
+        model_map = {}
         flash_candidate = ""
         pro_candidate = ""
-        selected_models = []
-        per_request_models = []
-        active_deals = []
         try:
             with open(DEFAULT_CACHE_PATH, "r", encoding="utf-8") as handle:
                 cache = json.load(handle)
             selected_models = cache.get("selected_models", []) or []
-            per_request_models = cache.get("per_request_models", []) or []
-            active_deals = cache.get("active_deals", []) or []
-            for item in per_request_models:
-                model_id = str(item.get("id") or "").strip()
-                if model_id:
-                    flash_candidate = model_id
-                    break
-            if not flash_candidate and selected_models:
-                flash_candidate = str(selected_models[0].get("id") or "").strip()
             for item in selected_models:
                 model_id = str(item.get("id") or "").strip()
-                family = str(item.get("family") or "").strip().lower()
-                if model_id and family == "claude":
+                if not model_id:
+                    continue
+                model_map[model_id] = item
+                lowered = model_id.lower()
+                if not flash_candidate and any(tok in lowered for tok in ("flash", "lite", "mini", "haiku", "fable")):
+                    flash_candidate = model_id
+                if not pro_candidate and any(tok in lowered for tok in ("opus", "sonnet", "neon", "carbon", "pro")):
                     pro_candidate = model_id
-                    break
+            if not flash_candidate and selected_models:
+                flash_candidate = str(selected_models[0].get("id") or "").strip()
             if not pro_candidate and selected_models:
-                tier_order = (("neon", 0), ("carbon", 1), ("argon", 2), ("hydrogen", 3), ("helium", 4), ("pro", 5))
-                eligible_pro = []
-                for item in selected_models:
-                    model_id = str(item.get("id") or "").strip()
-                    if not model_id:
-                        continue
-                    per_req = item.get("per_request_price")
-                    pricing = item.get("pricing", {}) or {}
-                    input_price = pricing.get("input")
-                    if per_req is not None and float(per_req) > 100.0:
-                        continue
-                    if per_req is None and input_price is not None and float(input_price) > 5000.0:
-                        continue
-                    lowered = model_id.lower()
-                    tier_rank = 6
-                    for token, rank in tier_order:
-                        if token in lowered:
-                            tier_rank = rank
-                            break
-                    eligible_pro.append((tier_rank, float(input_price or 0.0), float(pricing.get("output") or 0.0), model_id))
-                if eligible_pro:
-                    eligible_pro.sort()
-                    pro_candidate = eligible_pro[0][3]
-            if not pro_candidate and selected_models:
-                pro_candidate = str(selected_models[0].get("id") or "").strip()
+                pro_candidate = str(selected_models[-1].get("id") or "").strip()
         except Exception:
             pass
         CATALOG_CACHE["mtime"] = mtime
-        CATALOG_CACHE["lite"] = flash_candidate or FALLBACK_LITE_MODEL
-        CATALOG_CACHE["flash"] = flash_candidate or FALLBACK_LITE_MODEL
-        CATALOG_CACHE["pro"] = pro_candidate or FALLBACK_PRO_MODEL
+        CATALOG_CACHE["lite"] = flash_candidate
+        CATALOG_CACHE["flash"] = flash_candidate
+        CATALOG_CACHE["pro"] = pro_candidate
         CATALOG_CACHE["selected_models"] = selected_models
-        CATALOG_CACHE["per_request_models"] = per_request_models
-        CATALOG_CACHE["active_deals"] = active_deals
+        CATALOG_CACHE["model_map"] = model_map
         return dict(CATALOG_CACHE)
 def resolve_alias_for_tier(tier, server):
     if tier == "lite":
@@ -235,210 +212,46 @@ def resolve_alias_for_tier(tier, server):
         explicit = server.pro_model
     if explicit:
         return explicit
-    return load_catalog_snapshot().get(tier, FALLBACK_PRO_MODEL if tier == "pro" else FALLBACK_LITE_MODEL)
-def resolve_orchestrator_models(server):
-    snapshot = load_catalog_snapshot()
-    planner = server.orchestrator_planner or server.pro_model or snapshot.get("pro") or FALLBACK_PRO_MODEL
-    executor = server.orchestrator_executor or server.flash_model or snapshot.get("flash") or FALLBACK_LITE_MODEL
-    return planner, executor
-def has_function_response_part(content_item):
-    if not isinstance(content_item, dict):
-        return False
-    parts = content_item.get("parts")
-    if not isinstance(parts, list):
-        return False
-    return any(isinstance(part, dict) and "functionResponse" in part for part in parts)
-def content_has_tool_error(content_item):
-    if not isinstance(content_item, dict):
-        return False
-    parts = content_item.get("parts")
-    if not isinstance(parts, list):
-        return False
-    for part in parts:
-        if not isinstance(part, dict) or "functionResponse" not in part:
-            continue
-        func_resp = part.get("functionResponse")
-        if not isinstance(func_resp, dict):
-            continue
-        resp_body = func_resp.get("response")
-        if isinstance(resp_body, dict):
-            if resp_body.get("error") or resp_body.get("isError") or resp_body.get("is_error"):
-                return True
-            exit_code = resp_body.get("exitCode", resp_body.get("exit_code"))
-            if isinstance(exit_code, int) and exit_code != 0:
-                return True
-            resp_text = json.dumps(resp_body, ensure_ascii=False).lower()
-        else:
-            resp_text = str(resp_body or "").lower()
-        if any(token in resp_text for token in ("traceback", "syntaxerror", "fatal:", "command exited with code", "permission denied", "error:")):
-            return True
-    return False
-def payload_has_multimodal_media(payload):
-    contents = payload.get("contents")
-    if not isinstance(contents, list):
-        return False
-    for item in contents:
-        if not isinstance(item, dict):
-            continue
-        parts = item.get("parts")
-        if not isinstance(parts, list):
-            continue
-        for part in parts:
-            if isinstance(part, dict) and ("inlineData" in part or "fileData" in part):
-                return True
-    return False
-def classify_orchestrator_phase(payload, replan_steps):
-    if not isinstance(payload, dict):
-        return "planner"
-    contents = payload.get("contents")
-    if not isinstance(contents, list) or not contents:
-        return "planner"
-    if payload_has_multimodal_media(payload):
-        return "planner"
-    last_item = contents[-1]
-    if not has_function_response_part(last_item):
-        return "planner"
-    consecutive_tool_turns = 0
-    consecutive_tool_errors = 0
-    counting_errors = True
-    for item in reversed(contents):
-        if has_function_response_part(item):
-            consecutive_tool_turns += 1
-            if counting_errors:
-                if content_has_tool_error(item):
-                    consecutive_tool_errors += 1
-                else:
-                    counting_errors = False
-            continue
-        if isinstance(item, dict) and item.get("role") == "model":
-            continue
-        break
-    if consecutive_tool_errors >= 2:
-        return "planner"
-    if replan_steps > 0 and consecutive_tool_turns > 0 and (consecutive_tool_turns % replan_steps == 0):
-        return "planner"
-    return "executor"
-def sanitize_cross_model_payload(payload):
-    if not isinstance(payload, dict):
-        return payload
-    cleaned = json.loads(json.dumps(payload))
-    contents = cleaned.get("contents")
-    if not isinstance(contents, list):
-        return cleaned
-    for item in contents:
-        if not isinstance(item, dict):
-            continue
-        parts = item.get("parts")
-        if not isinstance(parts, list) or not parts:
-            continue
-        non_thought_parts = []
-        fallback_text_parts = []
-        for part in parts:
-            if not isinstance(part, dict):
-                non_thought_parts.append(part)
-                continue
-            part.pop("thoughtSignature", None)
-            part.pop("thought_signature", None)
-            if part.get("thought") is True:
-                text_val = part.get("text")
-                if isinstance(text_val, str) and text_val.strip():
-                    fallback_text_parts.append({"text": text_val})
-                continue
-            non_thought_parts.append(part)
-        if non_thought_parts:
-            item["parts"] = non_thought_parts
-        elif fallback_text_parts:
-            item["parts"] = fallback_text_parts[:1]
-    return cleaned
-def resolve_request_route(clean_path, payload, server):
+    return load_catalog_snapshot().get(tier, "")
+def resolve_request_route(clean_path, server):
     match = re.match(r"^(/v1beta/models/)([^:?]+)(.*)$", clean_path)
     if not match:
-        return clean_path, "", "", ""
+        return clean_path, "", ""
     prefix, raw_model, suffix = match.groups()
-    if raw_model == VIRTUAL_ORCHESTRATOR_MODEL:
-        planner_model, executor_model = resolve_orchestrator_models(server)
-        phase = classify_orchestrator_phase(payload, server.orchestrator_replan_steps)
-        target_model = planner_model if phase == "planner" else executor_model
-        return f"{prefix}{target_model}{suffix}", target_model, raw_model, phase
-    if "/" in raw_model:
-        return clean_path, raw_model, "", ""
+    snapshot = load_catalog_snapshot()
+    if raw_model in snapshot.get("model_map", {}) or "/" in raw_model:
+        return clean_path, raw_model, ""
     lowered = raw_model.lower()
-    if "lite" in lowered:
-        tier = "lite"
-    elif "flash" in lowered:
-        tier = "flash"
-    else:
-        tier = "pro"
-    resolved_model = resolve_alias_for_tier(tier, server)
-    return f"{prefix}{resolved_model}{suffix}", resolved_model, raw_model, ""
+    if lowered.startswith("gemini-"):
+        if "lite" in lowered:
+            tier = "lite"
+        elif "flash" in lowered:
+            tier = "flash"
+        else:
+            tier = "pro"
+        resolved_model = resolve_alias_for_tier(tier, server)
+        if resolved_model:
+            return f"{prefix}{resolved_model}{suffix}", resolved_model, raw_model
+    return clean_path, raw_model, ""
+def resolve_upstream_protocol(model_name, server):
+    if server.upstream_protocol in ("openai", "gemini"):
+        return server.upstream_protocol
+    snapshot = load_catalog_snapshot()
+    entry = snapshot.get("model_map", {}).get(model_name, {})
+    endpoint_types = [str(item).strip().lower() for item in (entry.get("supported_endpoint_types") or [])]
+    if "gemini" in endpoint_types:
+        return "gemini"
+    if "openai" in endpoint_types:
+        return "openai"
+    lowered_base = server.upstream_base.lower()
+    if "xah.io" in lowered_base or "generativelanguage.googleapis.com" in lowered_base:
+        return "gemini"
+    return "openai"
 def replace_model_in_path(clean_path, new_model):
     match = re.match(r"^(/v1beta/models/)([^:?]+)(.*)$", clean_path)
     if not match:
         return clean_path
     return f"{match.group(1)}{new_model}{match.group(3)}"
-def split_model_parts(model_id):
-    if "/" in model_id:
-        provider_name, base_name = model_id.split("/", 1)
-        return provider_name, base_name
-    return "", model_id
-def infer_family_from_id(model_id):
-    lowered = model_id.lower()
-    if "hy4" in lowered or "hunyuan" in lowered:
-        return "hunyuan"
-    for family in ("claude", "deepseek", "gemini", "gpt", "qwen", "glm", "kimi", "grok"):
-        if family in lowered:
-            return family
-    return "other"
-def get_pure_per_request_price(item):
-    cached_price = item.get("per_request_price")
-    if cached_price is not None and float(cached_price) > 0:
-        return float(cached_price)
-    pricing = item.get("pricing", {}) or {}
-    input_price = pricing.get("input")
-    output_price = pricing.get("output")
-    has_input_fee = input_price is not None and float(input_price) > 0
-    has_output_fee = output_price is not None and float(output_price) > 0
-    per_request = pricing.get("per_request")
-    if per_request is not None and float(per_request) > 0 and not has_input_fee:
-        return float(per_request)
-    min_charge = pricing.get("min_charge_per_request")
-    if min_charge is not None and float(min_charge) > 0 and not has_input_fee and not has_output_fee:
-        return float(min_charge)
-    return None
-def is_flash_tier_model(model_id, family):
-    lowered = str(model_id or "").lower()
-    if family == "gemini":
-        return "flash" in lowered or "lite" in lowered
-    if family in ("deepseek", "glm", "qwen", "hunyuan"):
-        return "pro" not in lowered and "max" not in lowered
-    return "flash" in lowered or "lite" in lowered
-def is_price_safe_candidate(item, primary_model, primary_family, primary_input_price):
-    per_req_price = get_pure_per_request_price(item)
-    primary_is_flash = is_flash_tier_model(primary_model, primary_family)
-    if per_req_price is not None:
-        if primary_is_flash:
-            return per_req_price <= 60.0
-        return per_req_price <= 100.0
-    pricing = item.get("pricing", {}) or {}
-    input_price = pricing.get("input")
-    if primary_is_flash:
-        if input_price is not None and float(input_price) > 0:
-            ceiling = max(1500.0, primary_input_price * 2.0) if primary_input_price > 0 else 1500.0
-            return float(input_price) <= ceiling
-        return True
-    if input_price is not None and float(input_price) > 0:
-        ceiling = max(4500.0, primary_input_price * 2.0) if primary_input_price > 0 else 4500.0
-        return float(input_price) <= ceiling
-    return True
-def candidate_cost_rank(item):
-    per_req_price = get_pure_per_request_price(item)
-    if per_req_price is not None:
-        return (0, per_req_price, str(item.get("id") or ""))
-    pricing = item.get("pricing", {}) or {}
-    input_price = pricing.get("input")
-    if input_price is not None and float(input_price) > 0:
-        return (1, float(input_price), str(item.get("id") or ""))
-    return (1, 999999.0, str(item.get("id") or ""))
 def build_failover_candidates(primary_model, server):
     if not primary_model:
         return []
@@ -451,65 +264,15 @@ def build_failover_candidates(primary_model, server):
         if len(candidates) >= MAX_FAILOVER_CANDIDATES:
             return candidates
     snapshot = load_catalog_snapshot()
-    selected_ids = {str(entry.get("id") or "").strip() for entry in snapshot.get("selected_models", [])}
-    per_req_ids = {str(entry.get("id") or "").strip() for entry in snapshot.get("per_request_models", [])}
-    pool_by_id = {}
-    for entry in snapshot.get("per_request_models", []) + snapshot.get("selected_models", []) + snapshot.get("active_deals", []):
-        entry_id = str(entry.get("id") or "").strip()
-        if entry_id and entry_id not in pool_by_id:
-            pool_by_id[entry_id] = entry
-    primary_entry = pool_by_id.get(primary_model, {})
-    primary_family = str(primary_entry.get("family") or infer_family_from_id(primary_model)).lower()
-    primary_pricing = primary_entry.get("pricing", {}) or {}
-    primary_input_price = float(primary_pricing.get("input") or 0.0)
-    primary_is_per_req = get_pure_per_request_price(primary_entry) is not None
-    primary_provider, primary_base = split_model_parts(primary_model)
-    per_req_same_base = []
-    per_req_same_family = []
-    per_req_other_flash = []
-    token_same_base = []
-    token_same_family = []
-    for entry_id, entry in pool_by_id.items():
-        if entry_id in candidates:
+    primary_family = infer_family_from_id(primary_model)
+    for item in snapshot.get("selected_models", []):
+        entry_id = str(item.get("id") or "").strip()
+        if not entry_id or entry_id in candidates:
             continue
-        catalog_info = entry.get("catalog", {}) or {}
-        if catalog_info and (not catalog_info.get("supports_gemini", True) or not catalog_info.get("supports_tools", True)):
-            continue
-        if not is_price_safe_candidate(entry, primary_model, primary_family, primary_input_price):
-            continue
-        _, candidate_base = split_model_parts(entry_id)
-        candidate_family = str(entry.get("family") or infer_family_from_id(entry_id)).lower()
-        is_pure_req = get_pure_per_request_price(entry) is not None
-        if is_pure_req:
-            if candidate_base == primary_base:
-                per_req_same_base.append(entry)
-            elif candidate_family == primary_family and (entry_id in per_req_ids or entry_id in selected_ids):
-                per_req_same_family.append(entry)
-            elif primary_is_per_req and is_flash_tier_model(primary_model, primary_family) and is_flash_tier_model(entry_id, candidate_family) and entry_id in per_req_ids:
-                per_req_other_flash.append(entry)
-        else:
-            if candidate_base == primary_base:
-                token_same_base.append(entry)
-            elif candidate_family == primary_family and entry_id in selected_ids:
-                token_same_family.append(entry)
-    for group in (per_req_same_base, per_req_same_family, per_req_other_flash, token_same_base, token_same_family):
-        group.sort(key=candidate_cost_rank)
-    used_providers = {primary_provider} if primary_provider else set()
-    ordered_groups = (per_req_same_base, per_req_same_family, per_req_other_flash, token_same_base, token_same_family) if primary_is_per_req else (per_req_same_base, token_same_base, per_req_same_family, token_same_family)
-    for pass_distinct_provider in (True, False):
-        for group in ordered_groups:
-            for entry in group:
-                entry_id = str(entry.get("id") or "").strip()
-                if not entry_id or entry_id in candidates:
-                    continue
-                provider_name, _ = split_model_parts(entry_id)
-                if pass_distinct_provider and provider_name and provider_name in used_providers:
-                    continue
-                candidates.append(entry_id)
-                if provider_name:
-                    used_providers.add(provider_name)
-                if len(candidates) >= MAX_FAILOVER_CANDIDATES:
-                    return candidates
+        if infer_family_from_id(entry_id) == primary_family:
+            candidates.append(entry_id)
+            if len(candidates) >= MAX_FAILOVER_CANDIDATES:
+                return candidates
     return candidates
 def get_cooldown_remaining(model_name, now_ts=None):
     current_ts = time.time() if now_ts is None else now_ts
@@ -604,9 +367,9 @@ def record_failover_event(from_model, to_model, reason):
     with STATS_LOCK:
         STATS["failover_routes"][route_key] = STATS["failover_routes"].get(route_key, 0) + 1
     print(f"[agy-ckey-proxy] {timestamp} FAILOVER {route_key} reason={sanitize_error_text(reason)}", file=sys.stderr, flush=True)
-def sanitize_json_schema(node):
+def sanitize_json_schema(node, allow_nullable=True):
     if isinstance(node, list):
-        return [sanitize_json_schema(item) for item in node]
+        return [sanitize_json_schema(item, allow_nullable=allow_nullable) for item in node]
     if not isinstance(node, dict):
         return node
     cleaned = {}
@@ -617,12 +380,56 @@ def sanitize_json_schema(node):
             cleaned["enum"] = [value]
             continue
         if key == "type" and isinstance(value, list):
-            non_null = [item for item in value if item != "null"]
-            cleaned["type"] = non_null[0] if non_null else "string"
-            if "null" in value:
-                cleaned["nullable"] = True
+            if allow_nullable:
+                non_null = [item for item in value if item != "null"]
+                cleaned["type"] = non_null[0] if non_null else "string"
+                if "null" in value:
+                    cleaned["nullable"] = True
+            else:
+                cleaned["type"] = value
             continue
-        cleaned[key] = sanitize_json_schema(value)
+        cleaned[key] = sanitize_json_schema(value, allow_nullable=allow_nullable)
+    return cleaned
+def sanitize_openai_schema(schema):
+    cleaned = sanitize_json_schema(schema, allow_nullable=False)
+    if not isinstance(cleaned, dict):
+        return {"type": "object", "properties": {}}
+    if "type" not in cleaned and "anyOf" not in cleaned and "oneOf" not in cleaned:
+        cleaned["type"] = "object"
+    if cleaned.get("type") == "object" and "properties" not in cleaned:
+        cleaned["properties"] = {}
+    return cleaned
+def sanitize_cross_model_payload(payload):
+    if not isinstance(payload, dict):
+        return payload
+    cleaned = json.loads(json.dumps(payload))
+    contents = cleaned.get("contents")
+    if not isinstance(contents, list):
+        return cleaned
+    for item in contents:
+        if not isinstance(item, dict):
+            continue
+        parts = item.get("parts")
+        if not isinstance(parts, list) or not parts:
+            continue
+        non_thought_parts = []
+        fallback_text_parts = []
+        for part in parts:
+            if not isinstance(part, dict):
+                non_thought_parts.append(part)
+                continue
+            part.pop("thoughtSignature", None)
+            part.pop("thought_signature", None)
+            if part.get("thought") is True:
+                text_val = part.get("text")
+                if isinstance(text_val, str) and text_val.strip():
+                    fallback_text_parts.append({"text": text_val})
+                continue
+            non_thought_parts.append(part)
+        if non_thought_parts:
+            item["parts"] = non_thought_parts
+        elif fallback_text_parts:
+            item["parts"] = fallback_text_parts[:1]
     return cleaned
 def normalize_path(raw_path):
     match = re.match(r"^(/v1beta/models/)https?:/+[^/]+/models/(.+)$", raw_path)
@@ -666,6 +473,291 @@ def normalize_gemini_payload(payload):
         elif "responseSchema" in generation_config:
             generation_config["responseSchema"] = sanitize_json_schema(generation_config["responseSchema"])
     return payload
+def extract_text_from_parts(parts):
+    chunks = []
+    if not isinstance(parts, list):
+        return ""
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if part.get("thought") is True:
+            continue
+        text_val = part.get("text")
+        if isinstance(text_val, str) and text_val:
+            chunks.append(text_val)
+    return "\n".join(chunks)
+def serialize_function_response(resp_body):
+    if isinstance(resp_body, str):
+        return resp_body
+    if isinstance(resp_body, dict):
+        if set(resp_body.keys()) == {"output"} and isinstance(resp_body["output"], str):
+            return resp_body["output"]
+        return json.dumps(resp_body, ensure_ascii=False)
+    return json.dumps({"result": resp_body}, ensure_ascii=False)
+def gemini_to_openai_request(payload, model_name, is_stream, include_stream_options=True):
+    messages = []
+    sys_instr = payload.get("systemInstruction")
+    if isinstance(sys_instr, dict):
+        sys_text = extract_text_from_parts(sys_instr.get("parts"))
+        if sys_text.strip():
+            messages.append({"role": "system", "content": sys_text})
+    contents = payload.get("contents") or []
+    call_counter = 0
+    pending_call_ids = []
+    for item in contents:
+        if not isinstance(item, dict):
+            continue
+        parts = item.get("parts") or []
+        if not isinstance(parts, list) or not parts:
+            continue
+        role = str(item.get("role") or "user").lower()
+        has_func_resp = any(isinstance(part, dict) and "functionResponse" in part for part in parts)
+        if has_func_resp or role in ("tool", "function"):
+            trailing_texts = []
+            for part in parts:
+                if not isinstance(part, dict):
+                    continue
+                if "functionResponse" in part:
+                    fr = part.get("functionResponse") or {}
+                    fr_id = str(fr.get("id") or "").strip()
+                    if not fr_id:
+                        fr_id = pending_call_ids.pop(0) if pending_call_ids else f"call_auto_{call_counter}"
+                        call_counter += 1
+                    elif fr_id in pending_call_ids:
+                        pending_call_ids.remove(fr_id)
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": fr_id,
+                        "content": serialize_function_response(fr.get("response")),
+                    })
+                elif isinstance(part.get("text"), str) and part["text"].strip():
+                    trailing_texts.append(part["text"])
+            if trailing_texts:
+                messages.append({"role": "user", "content": "\n".join(trailing_texts)})
+            continue
+        if role in ("model", "assistant"):
+            assistant_texts = []
+            tool_calls = []
+            for part in parts:
+                if not isinstance(part, dict):
+                    continue
+                if "functionCall" in part:
+                    fc = part.get("functionCall") or {}
+                    call_id = str(fc.get("id") or "").strip()
+                    if not call_id:
+                        call_id = f"call_auto_{call_counter}"
+                        call_counter += 1
+                    pending_call_ids.append(call_id)
+                    args_obj = fc.get("args")
+                    if args_obj is None:
+                        args_str = "{}"
+                    elif isinstance(args_obj, str):
+                        args_str = args_obj
+                    else:
+                        args_str = json.dumps(args_obj, ensure_ascii=False)
+                    tool_calls.append({
+                        "id": call_id,
+                        "type": "function",
+                        "function": {
+                            "name": str(fc.get("name") or ""),
+                            "arguments": args_str,
+                        },
+                    })
+                elif part.get("thought") is True:
+                    continue
+                elif isinstance(part.get("text"), str) and part["text"]:
+                    assistant_texts.append(part["text"])
+            if assistant_texts or tool_calls:
+                msg = {"role": "assistant"}
+                if assistant_texts:
+                    msg["content"] = "\n".join(assistant_texts)
+                else:
+                    msg["content"] = None
+                if tool_calls:
+                    msg["tool_calls"] = tool_calls
+                messages.append(msg)
+            continue
+        user_text_parts = []
+        multimodal_parts = []
+        has_media = False
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            if "inlineData" in part and isinstance(part["inlineData"], dict):
+                inline = part["inlineData"]
+                mime = str(inline.get("mimeType") or "image/png")
+                b64 = str(inline.get("data") or "")
+                if b64:
+                    if mime.startswith("image/"):
+                        has_media = True
+                        multimodal_parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+                    else:
+                        label = f"[Attached binary data: {mime}, base64_length={len(b64)}]"
+                        user_text_parts.append(label)
+                        multimodal_parts.append({"type": "text", "text": label})
+            elif "fileData" in part and isinstance(part["fileData"], dict):
+                uri = str(part["fileData"].get("fileUri") or "")
+                mime = str(part["fileData"].get("mimeType") or "")
+                if uri:
+                    label = f"[File reference ({mime}): {uri}]"
+                    user_text_parts.append(label)
+                    multimodal_parts.append({"type": "text", "text": label})
+            elif isinstance(part.get("text"), str) and part["text"]:
+                user_text_parts.append(part["text"])
+                multimodal_parts.append({"type": "text", "text": part["text"]})
+        if has_media and multimodal_parts:
+            messages.append({"role": "user", "content": multimodal_parts})
+        elif user_text_parts:
+            messages.append({"role": "user", "content": "\n".join(user_text_parts)})
+    if not messages:
+        messages.append({"role": "user", "content": ""})
+    openai_body = {
+        "model": model_name,
+        "messages": messages,
+        "stream": bool(is_stream),
+    }
+    if is_stream and include_stream_options:
+        openai_body["stream_options"] = {"include_usage": True}
+    openai_tools = []
+    for group in payload.get("tools") or []:
+        if not isinstance(group, dict):
+            continue
+        for decl in group.get("functionDeclarations") or []:
+            if not isinstance(decl, dict):
+                continue
+            fn_name = str(decl.get("name") or "").strip()
+            if not fn_name:
+                continue
+            raw_schema = decl.get("parameters") if "parameters" in decl else decl.get("parametersJsonSchema")
+            openai_tools.append({
+                "type": "function",
+                "function": {
+                    "name": fn_name,
+                    "description": str(decl.get("description") or ""),
+                    "parameters": sanitize_openai_schema(raw_schema),
+                },
+            })
+    if openai_tools:
+        openai_body["tools"] = openai_tools
+        tool_cfg = (payload.get("toolConfig") or {}).get("functionCallingConfig") or {}
+        mode = str(tool_cfg.get("mode") or "").upper()
+        allowed = tool_cfg.get("allowedFunctionNames") or []
+        if mode == "NONE":
+            openai_body["tool_choice"] = "none"
+        elif mode == "ANY":
+            if isinstance(allowed, list) and len(allowed) == 1:
+                openai_body["tool_choice"] = {"type": "function", "function": {"name": str(allowed[0])}}
+            else:
+                openai_body["tool_choice"] = "required"
+        elif mode == "AUTO":
+            openai_body["tool_choice"] = "auto"
+    gen_cfg = payload.get("generationConfig")
+    if isinstance(gen_cfg, dict):
+        if "temperature" in gen_cfg:
+            openai_body["temperature"] = gen_cfg["temperature"]
+        if "topP" in gen_cfg:
+            openai_body["top_p"] = gen_cfg["topP"]
+        if "maxOutputTokens" in gen_cfg:
+            openai_body["max_tokens"] = min(int(gen_cfg["maxOutputTokens"]), 65536)
+        if isinstance(gen_cfg.get("stopSequences"), list) and gen_cfg["stopSequences"]:
+            openai_body["stop"] = gen_cfg["stopSequences"]
+        if gen_cfg.get("responseMimeType") == "application/json":
+            if isinstance(gen_cfg.get("responseSchema"), dict):
+                openai_body["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "structured_output",
+                        "schema": sanitize_openai_schema(gen_cfg["responseSchema"]),
+                    },
+                }
+            else:
+                openai_body["response_format"] = {"type": "json_object"}
+    return openai_body
+def map_openai_finish_reason(reason):
+    lowered = str(reason or "").strip().lower()
+    if lowered == "length":
+        return "MAX_TOKENS"
+    if lowered == "content_filter":
+        return "SAFETY"
+    return "STOP"
+def convert_openai_usage_to_gemini(usage):
+    if not isinstance(usage, dict):
+        return None
+    prompt_tokens = int(usage.get("prompt_tokens") or 0)
+    completion_tokens = int(usage.get("completion_tokens") or 0)
+    total_tokens = int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
+    prompt_details = usage.get("prompt_tokens_details")
+    if not isinstance(prompt_details, dict):
+        prompt_details = {}
+    cached_tokens = int(prompt_details.get("cached_tokens") or usage.get("prompt_cache_hit_tokens") or 0)
+    comp_details = usage.get("completion_tokens_details")
+    if not isinstance(comp_details, dict):
+        comp_details = {}
+    reasoning_tokens = int(comp_details.get("reasoning_tokens") or 0)
+    meta = {
+        "promptTokenCount": prompt_tokens,
+        "candidatesTokenCount": completion_tokens,
+        "totalTokenCount": total_tokens,
+    }
+    if cached_tokens > 0:
+        meta["cachedContentTokenCount"] = cached_tokens
+    if reasoning_tokens > 0:
+        meta["thoughtsTokenCount"] = reasoning_tokens
+    return meta
+def parse_tool_arguments(raw_args):
+    text = str(raw_args or "").strip()
+    if not text:
+        return {}
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else {"value": parsed}
+    except Exception:
+        return {"raw": text}
+def convert_openai_response_to_gemini(resp_obj):
+    if not isinstance(resp_obj, dict):
+        return resp_obj
+    if "candidates" in resp_obj:
+        return resp_obj
+    choices = resp_obj.get("choices") or []
+    parts = []
+    finish_reason = "STOP"
+    if choices and isinstance(choices[0], dict):
+        choice = choices[0]
+        finish_reason = map_openai_finish_reason(choice.get("finish_reason"))
+        msg = choice.get("message") or {}
+        reasoning = msg.get("reasoning_content") or msg.get("reasoning")
+        if isinstance(reasoning, str) and reasoning:
+            parts.append({"text": reasoning, "thought": True})
+        content_val = msg.get("content")
+        if isinstance(content_val, str) and content_val:
+            parts.append({"text": content_val})
+        for idx, tc in enumerate(msg.get("tool_calls") or []):
+            if not isinstance(tc, dict):
+                continue
+            fn = tc.get("function") or {}
+            fn_name = str(fn.get("name") or "").strip()
+            if not fn_name:
+                continue
+            fc_obj = {
+                "name": fn_name,
+                "args": parse_tool_arguments(fn.get("arguments")),
+            }
+            if tc.get("id"):
+                fc_obj["id"] = str(tc["id"])
+            parts.append({"functionCall": fc_obj})
+    if not parts:
+        parts.append({"text": ""})
+    result = {
+        "candidates": [{
+            "content": {"role": "model", "parts": parts},
+            "finishReason": finish_reason,
+            "index": 0,
+        }]
+    }
+    usage_meta = convert_openai_usage_to_gemini(resp_obj.get("usage"))
+    if usage_meta:
+        result["usageMetadata"] = usage_meta
+    return result
 def record_usage(model_name, usage_obj):
     if not isinstance(usage_obj, dict):
         return
@@ -699,12 +791,144 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(encoded)
+    def write_chunk(self, payload_bytes):
+        self.wfile.write(f"{len(payload_bytes):x}\r\n".encode("ascii") + payload_bytes + b"\r\n")
+        self.wfile.flush()
+    def stream_openai_to_gemini_sse(self, response, served_model):
+        self.send_response(response.status)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        tool_buffers = {}
+        pending_finish = ""
+        last_usage_meta = None
+        emitted_any_part = False
+        filtered_comments = 0
+        final_emitted = False
+        def build_pending_tool_parts():
+            assembled = []
+            for idx in sorted(tool_buffers.keys()):
+                buf = tool_buffers[idx]
+                fn_name = buf.get("name", "").strip()
+                if not fn_name:
+                    continue
+                fc_obj = {
+                    "name": fn_name,
+                    "args": parse_tool_arguments(buf.get("arguments", "")),
+                }
+                if buf.get("id"):
+                    fc_obj["id"] = buf["id"]
+                assembled.append({"functionCall": fc_obj})
+            tool_buffers.clear()
+            return assembled
+        def emit_gemini_event(event_obj):
+            line = ("data: " + json.dumps(event_obj, ensure_ascii=False) + "\n\n").encode("utf-8")
+            self.write_chunk(line)
+        def emit_terminal_event():
+            nonlocal final_emitted, emitted_any_part
+            if final_emitted:
+                return
+            parts = build_pending_tool_parts()
+            if not parts and not emitted_any_part:
+                parts = [{"text": ""}]
+            event_obj = {
+                "candidates": [{
+                    "content": {"role": "model", "parts": parts},
+                    "finishReason": pending_finish or "STOP",
+                    "index": 0,
+                }]
+            }
+            if last_usage_meta:
+                event_obj["usageMetadata"] = last_usage_meta
+            emit_gemini_event(event_obj)
+            final_emitted = True
+            emitted_any_part = True
+        while True:
+            raw_line = response.readline()
+            if not raw_line:
+                break
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            if not stripped.startswith(b"data:"):
+                filtered_comments += 1
+                continue
+            data_payload = stripped[5:].strip()
+            if not data_payload:
+                continue
+            if data_payload == b"[DONE]":
+                emit_terminal_event()
+                continue
+            try:
+                chunk_obj = json.loads(data_payload.decode("utf-8", "replace"))
+            except Exception:
+                continue
+            if not isinstance(chunk_obj, dict):
+                continue
+            if isinstance(chunk_obj.get("usage"), dict):
+                last_usage_meta = convert_openai_usage_to_gemini(chunk_obj["usage"])
+            choices = chunk_obj.get("choices") or []
+            if choices and isinstance(choices[0], dict):
+                choice = choices[0]
+                delta = choice.get("delta") or {}
+                if not isinstance(delta, dict):
+                    delta = {}
+                out_parts = []
+                reasoning_chunk = delta.get("reasoning_content") or delta.get("reasoning")
+                if isinstance(reasoning_chunk, str) and reasoning_chunk:
+                    out_parts.append({"text": reasoning_chunk, "thought": True})
+                text_chunk = delta.get("content")
+                if isinstance(text_chunk, str) and text_chunk:
+                    out_parts.append({"text": text_chunk})
+                for tc in delta.get("tool_calls") or []:
+                    if not isinstance(tc, dict):
+                        continue
+                    tc_index = int(tc.get("index") or 0)
+                    slot = tool_buffers.setdefault(tc_index, {"id": "", "name": "", "arguments": ""})
+                    if tc.get("id"):
+                        slot["id"] = str(tc["id"])
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        slot["name"] += str(fn["name"])
+                    if fn.get("arguments"):
+                        slot["arguments"] += str(fn["arguments"])
+                if out_parts:
+                    emitted_any_part = True
+                    emit_gemini_event({
+                        "candidates": [{
+                            "content": {"role": "model", "parts": out_parts},
+                            "index": 0,
+                        }]
+                    })
+                if choice.get("finish_reason"):
+                    pending_finish = map_openai_finish_reason(choice["finish_reason"])
+                    if tool_buffers:
+                        tool_parts = build_pending_tool_parts()
+                        if tool_parts:
+                            emitted_any_part = True
+                            emit_gemini_event({
+                                "candidates": [{
+                                    "content": {"role": "model", "parts": tool_parts},
+                                    "index": 0,
+                                }]
+                            })
+        if not final_emitted:
+            emit_terminal_event()
+        self.wfile.write(b"0\r\n\r\n")
+        self.wfile.flush()
+        with STATS_LOCK:
+            STATS["openai_translations"] += 1
+            STATS["sse_comments_filtered"] += filtered_comments
+        if last_usage_meta:
+            record_usage(served_model, last_usage_meta)
     def do_GET(self):
         if self.path == "/health":
-            planner_model, executor_model = resolve_orchestrator_models(self.server)
             self.send_json(200, {
                 "status": "ok",
                 "upstream": self.server.upstream_base,
+                "protocol": self.server.upstream_protocol,
                 "port": self.server.server_port,
                 "upstream_timeout": self.server.upstream_timeout,
                 "failover_enabled": self.server.failover_enabled,
@@ -719,12 +943,6 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                     "flash": resolve_alias_for_tier("flash", self.server),
                     "pro": resolve_alias_for_tier("pro", self.server),
                 },
-                "orchestrator": {
-                    "model": VIRTUAL_ORCHESTRATOR_MODEL,
-                    "planner": planner_model,
-                    "executor": executor_model,
-                    "replan_steps": self.server.orchestrator_replan_steps,
-                },
             })
             return
         if self.path == "/stats":
@@ -735,30 +953,18 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_json(200, snapshot)
             return
         if self.path.startswith("/v1beta/models"):
-            planner_model, executor_model = resolve_orchestrator_models(self.server)
-            models_list = [{
-                "name": f"models/{VIRTUAL_ORCHESTRATOR_MODEL}",
-                "displayName": f"Orchestrator ({planner_model} -> {executor_model})",
-                "inputTokenLimit": 128000,
-                "outputTokenLimit": 65536,
-                "supportedGenerationMethods": ["generateContent", "streamGenerateContent"],
-            }]
-            if os.path.isfile(DEFAULT_CACHE_PATH):
-                try:
-                    with open(DEFAULT_CACHE_PATH, "r", encoding="utf-8") as handle:
-                        cache = json.load(handle)
-                    for item in cache.get("selected_models", []):
-                        model_id = item.get("id", "")
-                        if model_id:
-                            models_list.append({
-                                "name": f"models/{model_id}",
-                                "displayName": model_id,
-                                "inputTokenLimit": int(item.get("context") or 128000),
-                                "outputTokenLimit": 65536,
-                                "supportedGenerationMethods": ["generateContent", "streamGenerateContent"],
-                            })
-                except Exception:
-                    pass
+            models_list = []
+            snapshot = load_catalog_snapshot()
+            for item in snapshot.get("selected_models", []):
+                model_id = str(item.get("id") or "").strip()
+                if model_id:
+                    models_list.append({
+                        "name": f"models/{model_id}",
+                        "displayName": model_id,
+                        "inputTokenLimit": int(item.get("context") or 256000),
+                        "outputTokenLimit": 65536,
+                        "supportedGenerationMethods": ["generateContent", "streamGenerateContent"],
+                    })
             self.send_json(200, {"models": models_list})
             return
         self.send_json(404, {"error": {"message": "Not found"}})
@@ -778,15 +984,10 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             record_error("unknown", 400, f"Invalid JSON request: {err}", "")
             self.send_json(400, {"error": {"message": f"Invalid JSON: {err}"}})
             return
-        clean_path, model_name, original_model, orchestrator_phase = resolve_request_route(clean_path, payload, self.server)
-        if orchestrator_phase:
-            payload = sanitize_cross_model_payload(payload)
+        clean_path, model_name, original_model = resolve_request_route(clean_path, self.server)
         with STATS_LOCK:
             STATS["requests_total"] += 1
-            if orchestrator_phase:
-                orch_key = f"{orchestrator_phase} -> {model_name}"
-                STATS["orchestrator_routes"][orch_key] = STATS["orchestrator_routes"].get(orch_key, 0) + 1
-            elif original_model:
+            if original_model:
                 route_key = f"{original_model} -> {model_name}"
                 STATS["alias_routes"][route_key] = STATS["alias_routes"].get(route_key, 0) + 1
         incoming_key = self.headers.get("x-goog-api-key", "").strip()
@@ -794,11 +995,11 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         if not bearer_key:
             with STATS_LOCK:
                 STATS["requests_error"] += 1
-            record_error(model_name or "unknown", 401, "Missing CKEY_API_KEY", original_model)
-            self.send_json(401, {"error": {"message": "CKEY_API_KEY is not configured"}})
+            record_error(model_name or "unknown", 401, "Missing API key", original_model)
+            self.send_json(401, {"error": {"message": "API key is not configured"}})
             return
         is_stream = ":streamGenerateContent" in clean_path
-        response, error_code, error_body, served_model = self.forward_with_resilience(clean_path, model_name, bearer_key, payload)
+        response, error_code, error_body, served_model, used_protocol = self.forward_with_resilience(clean_path, model_name, bearer_key, payload, is_stream)
         if response is None:
             with STATS_LOCK:
                 STATS["requests_error"] += 1
@@ -816,7 +1017,26 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         try:
             self.close_connection = True
-            if is_stream:
+            effective_model = served_model or model_name
+            if used_protocol == "openai":
+                if is_stream:
+                    self.stream_openai_to_gemini_sse(response, effective_model)
+                else:
+                    body_bytes = response.read()
+                    resp_obj = json.loads(body_bytes.decode("utf-8", "replace"))
+                    gemini_obj = convert_openai_response_to_gemini(resp_obj)
+                    encoded = json.dumps(gemini_obj, ensure_ascii=False).encode("utf-8")
+                    with STATS_LOCK:
+                        STATS["openai_translations"] += 1
+                    if isinstance(gemini_obj, dict) and "usageMetadata" in gemini_obj:
+                        record_usage(effective_model, gemini_obj["usageMetadata"])
+                    self.send_response(response.status)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(encoded)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(encoded)
+            elif is_stream:
                 content_type = response.headers.get("Content-Type", "text/event-stream")
                 lowered_content_type = content_type.lower()
                 is_sse_stream = ("text/event-stream" in lowered_content_type) or ("alt=sse" in clean_path.lower() and "application/json" not in lowered_content_type)
@@ -856,24 +1076,22 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                             continue
                         if not line.endswith(b"\n"):
                             line = line + b"\n"
-                    self.wfile.write(f"{len(line):x}\r\n".encode("ascii") + line + b"\r\n")
-                    self.wfile.flush()
+                    self.write_chunk(line)
                 if is_sse_stream and pending_event_data:
-                    self.wfile.write(b"2\r\n\r\n\r\n")
-                    self.wfile.flush()
+                    self.write_chunk(b"\r\n")
                 self.wfile.write(b"0\r\n\r\n")
                 self.wfile.flush()
                 if filtered_comments:
                     with STATS_LOCK:
                         STATS["sse_comments_filtered"] += filtered_comments
                 if last_usage:
-                    record_usage(served_model or model_name, last_usage)
+                    record_usage(effective_model, last_usage)
             else:
                 body_bytes = response.read()
                 try:
                     resp_obj = json.loads(body_bytes.decode("utf-8", "replace"))
                     if isinstance(resp_obj, dict) and "usageMetadata" in resp_obj:
-                        record_usage(served_model or model_name, resp_obj["usageMetadata"])
+                        record_usage(effective_model, resp_obj["usageMetadata"])
                 except Exception:
                     pass
                 self.send_response(response.status)
@@ -888,9 +1106,10 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             pass
         finally:
             response.close()
-    def send_single_attempt(self, upstream_url, model_name, bearer_key, payload):
+    def send_single_attempt(self, upstream_url, model_name, bearer_key, request_payload, protocol, is_stream, clean_path=None):
         pace_model_request(model_name, self.server.min_interval_ms)
-        encoded_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        encoded_body = json.dumps(request_payload, ensure_ascii=False).encode("utf-8")
+        accept_header = "text/event-stream" if is_stream else "application/json"
         request = urllib.request.Request(
             upstream_url,
             data=encoded_body,
@@ -898,9 +1117,9 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             headers={
                 "Authorization": f"Bearer {bearer_key}",
                 "Content-Type": "application/json",
-                "Accept": "text/event-stream",
+                "Accept": accept_header,
                 "Accept-Encoding": "identity",
-                "User-Agent": "agy-ckey-proxy/1.2",
+                "User-Agent": "agy-ckey-proxy/2.0",
             },
         )
         try:
@@ -911,14 +1130,23 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             error_body = err.read()
             if err.code == 400:
                 err_text = error_body.decode("utf-8", "replace").lower()
-                if any(token in err_text for token in ("thinking", "thinkingconfig", "thinkingbudget", "thought_signature", "thoughtsignature")):
-                    stripped_payload = sanitize_cross_model_payload(payload)
+                if protocol == "openai":
+                    if "stream_options" in err_text and "stream_options" in request_payload:
+                        trimmed = dict(request_payload)
+                        trimmed.pop("stream_options", None)
+                        return self.send_single_attempt(upstream_url, model_name, bearer_key, trimmed, protocol, is_stream, clean_path)
+                    if "response_format" in err_text and "response_format" in request_payload:
+                        trimmed = dict(request_payload)
+                        trimmed.pop("response_format", None)
+                        return self.send_single_attempt(upstream_url, model_name, bearer_key, trimmed, protocol, is_stream, clean_path)
+                elif any(token in err_text for token in ("thinking", "thinkingconfig", "thinkingbudget", "thought_signature", "thoughtsignature")):
+                    stripped_payload = sanitize_cross_model_payload(request_payload)
                     gen_cfg = stripped_payload.get("generationConfig")
                     removed_thinking = isinstance(gen_cfg, dict) and "thinkingConfig" in gen_cfg
                     if removed_thinking:
                         gen_cfg.pop("thinkingConfig", None)
-                    if removed_thinking or stripped_payload != payload:
-                        return self.send_single_attempt(upstream_url, model_name, bearer_key, stripped_payload)
+                    if removed_thinking or stripped_payload != request_payload:
+                        return self.send_single_attempt(upstream_url, model_name, bearer_key, stripped_payload, protocol, is_stream, clean_path)
             return None, err.code, error_body, err.code in RETRYABLE_STATUS_CODES, retry_after
         except (TimeoutError, socket.timeout) as err:
             msg = json.dumps({"error": {"message": f"Upstream timeout after {self.server.upstream_timeout}s: {err}"}}).encode("utf-8")
@@ -930,42 +1158,58 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         except Exception as err:
             msg = json.dumps({"error": {"message": f"Upstream connection error: {err}"}}).encode("utf-8")
             return None, 502, msg, True, 0.0
-    def forward_with_resilience(self, clean_path, primary_model, bearer_key, payload):
+    def attempt_candidate(self, clean_path, candidate, primary_model, primary_family, bearer_key, gemini_payload, is_stream):
+        protocol = resolve_upstream_protocol(candidate, self.server)
+        if protocol == "openai":
+            upstream_url = f"{self.server.upstream_base}/v1/chat/completions"
+            request_payload = gemini_to_openai_request(gemini_payload, candidate, is_stream)
+        else:
+            candidate_path = replace_model_in_path(clean_path, candidate) if candidate != primary_model else clean_path
+            upstream_url = self.server.upstream_base + candidate_path
+            request_payload = sanitize_cross_model_payload(gemini_payload) if (candidate != primary_model and infer_family_from_id(candidate) != primary_family) else gemini_payload
+        response, status_code, error_body, retryable, retry_after = self.send_single_attempt(
+            upstream_url, candidate, bearer_key, request_payload, protocol, is_stream, clean_path
+        )
+        return response, status_code, error_body, retryable, retry_after, protocol
+    def forward_with_resilience(self, clean_path, primary_model, bearer_key, payload, is_stream):
         candidates = build_failover_candidates(primary_model, self.server)
         if not candidates:
             upstream_url = self.server.upstream_base + clean_path
-            response, status_code, error_body, _, _ = self.send_single_attempt(upstream_url, "", bearer_key, payload)
-            return response, status_code, error_body, primary_model
+            response, status_code, error_body, _, _ = self.send_single_attempt(
+                upstream_url, "", bearer_key, payload, "gemini", is_stream, clean_path
+            )
+            return response, status_code, error_body, primary_model, "gemini"
         ready_candidates = [candidate for candidate in candidates if get_cooldown_remaining(candidate) <= 0.0]
         last_status = 502
         last_body = b""
         last_model = primary_model
+        last_protocol = resolve_upstream_protocol(primary_model, self.server)
         last_retryable = False
         saw_retryable = False
         last_retry_after = 0.0
         primary_was_cooling = primary_model not in ready_candidates
         primary_family = infer_family_from_id(primary_model)
         for candidate in ready_candidates:
-            candidate_path = replace_model_in_path(clean_path, candidate) if candidate != primary_model else clean_path
-            upstream_url = self.server.upstream_base + candidate_path
-            candidate_payload = sanitize_cross_model_payload(payload) if (candidate != primary_model and infer_family_from_id(candidate) != primary_family) else payload
-            response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, candidate, bearer_key, candidate_payload)
+            response, status_code, error_body, retryable, retry_after, protocol = self.attempt_candidate(
+                clean_path, candidate, primary_model, primary_family, bearer_key, payload, is_stream
+            )
             if response is not None:
                 clear_model_cooldown(candidate)
                 if candidate != primary_model:
                     reason = "primary_cooldown" if primary_was_cooling else f"http_{last_status}"
                     record_failover_event(primary_model, candidate, reason)
-                return response, status_code, b"", candidate
+                return response, status_code, b"", candidate, protocol
             last_status = status_code
             last_body = error_body
             last_model = candidate
+            last_protocol = protocol
             last_retryable = retryable
             if retryable:
                 saw_retryable = True
             last_retry_after = retry_after
             if not retryable:
                 if candidate == primary_model:
-                    return None, status_code, error_body, candidate
+                    return None, status_code, error_body, candidate, protocol
                 continue
             if status_code == 429:
                 cooldown_duration = retry_after if retry_after > 0.0 else float(self.server.cooldown_seconds)
@@ -977,16 +1221,19 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 time.sleep(TRANSIENT_BACKOFF_SECONDS[0])
                 with STATS_LOCK:
                     STATS["requests_retried"] += 1
-                response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, candidate, bearer_key, candidate_payload)
+                response, status_code, error_body, retryable, retry_after, protocol = self.attempt_candidate(
+                    clean_path, candidate, primary_model, primary_family, bearer_key, payload, is_stream
+                )
                 if response is not None:
                     clear_model_cooldown(candidate)
                     if candidate != primary_model:
                         reason = "primary_cooldown" if primary_was_cooling else f"http_{last_status}"
                         record_failover_event(primary_model, candidate, reason)
-                    return response, status_code, b"", candidate
+                    return response, status_code, b"", candidate, protocol
                 last_status = status_code
                 last_body = error_body
                 last_model = candidate
+                last_protocol = protocol
                 last_retryable = retryable
                 if retryable:
                     saw_retryable = True
@@ -999,7 +1246,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 continue
             break
         if not saw_retryable and ready_candidates:
-            return None, last_status, last_body, last_model
+            return None, last_status, last_body, last_model, last_protocol
         wait_budget = float(self.server.max_retry_wait)
         waited_total = 0.0
         backoff_schedule = RATE_LIMIT_BACKOFF_SECONDS if (last_status == 429 or not ready_candidates) else TRANSIENT_BACKOFF_SECONDS
@@ -1023,18 +1270,18 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 STATS["requests_retried"] += 1
                 if last_status == 429 or not ready_candidates:
                     STATS["rate_limit_waits"] += 1
-            target_path = replace_model_in_path(clean_path, target_model) if target_model != primary_model else clean_path
-            upstream_url = self.server.upstream_base + target_path
-            target_payload = sanitize_cross_model_payload(payload) if (target_model != primary_model and infer_family_from_id(target_model) != primary_family) else payload
-            response, status_code, error_body, retryable, retry_after = self.send_single_attempt(upstream_url, target_model, bearer_key, target_payload)
+            response, status_code, error_body, retryable, retry_after, protocol = self.attempt_candidate(
+                clean_path, target_model, primary_model, primary_family, bearer_key, payload, is_stream
+            )
             if response is not None:
                 clear_model_cooldown(target_model)
                 if target_model != primary_model:
                     record_failover_event(primary_model, target_model, "post_wait_failover")
-                return response, status_code, b"", target_model
+                return response, status_code, b"", target_model, protocol
             last_status = status_code
             last_body = error_body
             last_model = target_model
+            last_protocol = protocol
             last_retryable = retryable
             last_retry_after = retry_after
             if not retryable:
@@ -1042,7 +1289,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             if status_code == 429:
                 cooldown_duration = retry_after if retry_after > 0.0 else float(self.server.cooldown_seconds)
                 set_model_cooldown(target_model, min(max(1.0, cooldown_duration), 120.0))
-        return None, last_status, last_body, last_model
+        return None, last_status, last_body, last_model, last_protocol
 def main():
     config = resolve_config()
     if config["host"] not in ("127.0.0.1", "localhost"):
@@ -1051,6 +1298,7 @@ def main():
     server = ProxyHTTPServer((config["host"], config["port"]), ProxyRequestHandler)
     server.api_key = config["api_key"]
     server.upstream_base = config["upstream_base"]
+    server.upstream_protocol = config["upstream_protocol"]
     server.upstream_timeout = config["upstream_timeout"]
     server.failover_enabled = config["failover_enabled"]
     server.cooldown_seconds = config["cooldown_seconds"]
@@ -1060,14 +1308,11 @@ def main():
     server.lite_model = config["lite_model"]
     server.flash_model = config["flash_model"]
     server.pro_model = config["pro_model"]
-    server.orchestrator_planner = config["orchestrator_planner"]
-    server.orchestrator_executor = config["orchestrator_executor"]
-    server.orchestrator_replan_steps = config["orchestrator_replan_steps"]
     def handle_signal(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
-    print(f"agy-ckey-proxy listening on http://{config['host']}:{config['port']} -> {config['upstream_base']}", flush=True)
+    print(f"agy-ckey-proxy listening on http://{config['host']}:{config['port']} -> {config['upstream_base']} ({config['upstream_protocol']})", flush=True)
     try:
         server.serve_forever()
     finally:
