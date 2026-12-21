@@ -8,15 +8,15 @@ import time
 import urllib.error
 import urllib.request
 HOME_DIR = os.path.expanduser("~")
-DEFAULT_ENV_PATH = os.path.join(HOME_DIR, ".config", "agy-4gauto-proxy", "env")
-DEFAULT_OUTPUT_SETTINGS = os.path.join(HOME_DIR, ".config", "agy-4gauto-proxy", "settings.json")
-DEFAULT_CACHE_PATH = os.path.join(HOME_DIR, ".config", "agy-4gauto-proxy", "deals_cache.json")
+DEFAULT_ENV_PATH = os.path.join(HOME_DIR, ".config", "agy-vilao-proxy", "env")
+DEFAULT_OUTPUT_SETTINGS = os.path.join(HOME_DIR, ".config", "agy-vilao-proxy", "settings.json")
+DEFAULT_CACHE_PATH = os.path.join(HOME_DIR, ".config", "agy-vilao-proxy", "models_cache.json")
 DEFAULT_BASE_SETTINGS = os.path.join(HOME_DIR, ".gemini", "antigravity-cli", "settings.json")
-DEFAULT_UPSTREAM_BASE = "https://4gauto.fun"
+DEFAULT_UPSTREAM_BASE = "https://api.vilao.ai"
 DEFAULT_MAX_CONTEXT = 256000
 MIN_MAX_CONTEXT = 64000
 MAX_MAX_CONTEXT = 1000000
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 def load_env_file(env_path):
     values = {}
     if not os.path.isfile(env_path):
@@ -38,20 +38,31 @@ def normalize_upstream_root(raw_url):
     if cleaned.endswith("/v1"):
         cleaned = cleaned[:-3].rstrip("/")
     return cleaned or DEFAULT_UPSTREAM_BASE
+def resolve_setting_with_fallback(primary_name, legacy_name, file_values, default_value=""):
+    for name in (primary_name, legacy_name):
+        if not name:
+            continue
+        env_value = os.environ.get(name, "").strip()
+        if env_value:
+            return env_value
+        file_value = file_values.get(name, "").strip()
+        if file_value:
+            return file_value
+    return default_value
 def resolve_api_key(env_path):
-    env_key = os.environ.get("CKEY_API_KEY", "").strip()
-    if env_key:
-        return env_key
-    return load_env_file(env_path).get("CKEY_API_KEY", "").strip()
+    file_values = load_env_file(env_path)
+    return resolve_setting_with_fallback("VILAO_API_KEY", "CKEY_API_KEY", file_values)
 def resolve_upstream_base(cli_value, env_path):
     raw = str(cli_value or "").strip()
     if not raw:
-        raw = os.environ.get("CKEY_UPSTREAM_BASE", "").strip() or load_env_file(env_path).get("CKEY_UPSTREAM_BASE", "").strip()
+        file_values = load_env_file(env_path)
+        raw = resolve_setting_with_fallback("VILAO_UPSTREAM_BASE", "", file_values)
     return normalize_upstream_root(raw)
 def resolve_max_context(cli_value, env_path):
     if cli_value and cli_value > 0:
         return min(max(int(cli_value), MIN_MAX_CONTEXT), MAX_MAX_CONTEXT)
-    raw = os.environ.get("AGY_CKEY_MAX_CONTEXT", "").strip() or load_env_file(env_path).get("AGY_CKEY_MAX_CONTEXT", "").strip()
+    file_values = load_env_file(env_path)
+    raw = resolve_setting_with_fallback("AGY_VILAO_MAX_CONTEXT", "AGY_CKEY_MAX_CONTEXT", file_values)
     if raw:
         try:
             return min(max(int(raw), MIN_MAX_CONTEXT), MAX_MAX_CONTEXT)
@@ -59,7 +70,7 @@ def resolve_max_context(cli_value, env_path):
             pass
     return DEFAULT_MAX_CONTEXT
 def http_get_json(url, headers=None, timeout_seconds=20):
-    request_headers = {"User-Agent": "agy-ckey-deals-filler/2.0"}
+    request_headers = {"User-Agent": "agy-vilao-models-filler/1.0"}
     if headers:
         request_headers.update(headers)
     request = urllib.request.Request(url, headers=request_headers, method="GET")
@@ -70,7 +81,7 @@ def infer_family(model_id):
     lowered = str(model_id or "").lower()
     if "hy4" in lowered or "hunyuan" in lowered:
         return "hunyuan"
-    for family in ("claude", "deepseek", "gemini", "gpt", "qwen", "glm", "kimi", "grok"):
+    for family in ("claude", "deepseek", "gemini", "gpt", "o1", "o3", "o4", "qwen", "glm", "kimi", "grok"):
         if family in lowered:
             return family
     return "other"
@@ -79,17 +90,20 @@ def build_custom_model_entry(item, max_context_cap):
     raw_context = int(item.get("context") or 0)
     base_context = raw_context if raw_context >= MIN_MAX_CONTEXT else max_context_cap
     max_tokens = min(base_context, max_context_cap)
+    model_options = item.get("model_options") if isinstance(item.get("model_options"), dict) else {}
+    supports_images = model_options["supports_vision"] if isinstance(model_options.get("supports_vision"), bool) else True
+    supports_tools = model_options["supports_tools"] if isinstance(model_options.get("supports_tools"), bool) else True
     return model_id, {
         "modelName": f"gemini-api://{model_id}",
         "label": model_id,
         "maxTokens": max_tokens,
         "toolFormatterType": "TOOL_FORMATTER_TYPE_NONE",
         "modelFeatures": {
-            "supportsImages": True,
+            "supportsImages": supports_images,
             "supportsVideo": False,
             "supportsPdf": True,
             "supportsAudio": False,
-            "supportsToolCalls": True,
+            "supportsToolCalls": supports_tools,
             "supportsThinking": True,
             "zeroShotCapable": True,
         },
@@ -111,12 +125,15 @@ def build_settings_payload(selected_models, base_settings_path, output_settings_
             existing_model = ""
     custom_models = {}
     first_model_label = ""
+    first_text_label = ""
     for item in selected_models:
         key_slug, model_entry = build_custom_model_entry(item, max_context_cap)
         custom_models[key_slug] = model_entry
         if not first_model_label:
             first_model_label = model_entry["label"]
-    default_label = existing_model if existing_model in custom_models else first_model_label
+        if not first_text_label and item.get("active", True) and item.get("model_type", "text") in ("", "text"):
+            first_text_label = model_entry["label"]
+    default_label = existing_model if existing_model in custom_models else (first_text_label or first_model_label)
     merged = {
         "modelProvider": "gemini",
         "model": default_label,
@@ -160,43 +177,52 @@ def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, ex
         return isinstance(cache.get("selected_models"), list)
     except Exception:
         return False
+def format_model_type_label(item):
+    endpoints = item.get("supported_endpoint_types") or []
+    if endpoints:
+        return ",".join(endpoints)
+    return item.get("model_type") or "openai"
+def format_provider_label(item):
+    return item.get("provider_prefix") or item.get("owned_by") or "-"
 def render_models_table(selected_models, upstream_base):
     lines = [
         f"Provider /v1/models Snapshot ({upstream_base})",
-        f"Total models loaded into /model (100% unfiltered): {len(selected_models)}",
-        "# | Model | Endpoint Types | Owned By | Context",
-        "--- | --- | --- | --- | ---",
+        f"Total models loaded into /model (unfiltered): {len(selected_models)}",
+        "# | Model | Type | Provider | Pricing | Context",
+        "--- | --- | --- | --- | --- | ---",
     ]
     for rank, item in enumerate(selected_models, 1):
-        endpoints = ",".join(item.get("supported_endpoint_types") or []) or "auto"
-        owned_by = item.get("owned_by") or "-"
+        type_label = format_model_type_label(item)
+        provider_label = format_provider_label(item)
+        pricing_mode = item.get("pricing_mode") or "-"
         ctx = str(item.get("context") or "default")
-        lines.append(f"{rank} | {item['id']} | {endpoints} | {owned_by} | {ctx}")
+        lines.append(f"{rank} | {item['id']} | {type_label} | {provider_label} | {pricing_mode} | {ctx}")
     return "\n".join(lines)
 def write_survey_report(report_path, cache_data, now_ts):
     utc_str = datetime.datetime.fromtimestamp(now_ts, tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     upstream_base = cache_data.get("upstream_base", DEFAULT_UPSTREAM_BASE)
     selected_models = cache_data.get("selected_models", [])
     lines = [
-        "# Bao cao Danh sach Model Live (agy-ckey)",
+        "# Bao cao Danh sach Model Live (agy-vilao)",
         "",
         f"Cap nhat luc: `{utc_str}` | Upstream: `{upstream_base}` | Tong model tren `/v1/models`: `{len(selected_models)}`",
         "",
-        "| Hang | Model | Endpoint Types | Owned By | Context |",
-        "| :--- | :--- | :--- | :--- | :--- |",
+        "| Hang | Model | Type | Provider | Pricing | Context |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
     for rank, item in enumerate(selected_models, 1):
-        endpoints = ", ".join(item.get("supported_endpoint_types") or []) or "auto"
-        owned_by = item.get("owned_by") or "-"
+        type_label = format_model_type_label(item)
+        provider_label = format_provider_label(item)
+        pricing_mode = item.get("pricing_mode") or "-"
         ctx = str(item.get("context") or "default")
-        lines.append(f"| {rank} | `{item['id']}` | `{endpoints}` | `{owned_by}` | {ctx} |")
+        lines.append(f"| {rank} | `{item['id']}` | `{type_label}` | `{provider_label}` | `{pricing_mode}` | {ctx} |")
     parent = os.path.dirname(report_path)
     if parent:
         os.makedirs(parent, exist_ok=True)
     with open(report_path, "w", encoding="utf-8") as handle:
         handle.write("\n".join(lines) + "\n")
 def main():
-    parser = argparse.ArgumentParser(description="Sync 100% of /v1/models into agy-ckey settings.json")
+    parser = argparse.ArgumentParser(description="Sync /v1/models from Vilao AI into agy-vilao settings.json")
     parser.add_argument("--env-file", default=DEFAULT_ENV_PATH)
     parser.add_argument("--output-settings", default=DEFAULT_OUTPUT_SETTINGS)
     parser.add_argument("--cache-file", default=DEFAULT_CACHE_PATH)
@@ -225,7 +251,7 @@ def main():
         return 0
     api_key = resolve_api_key(args.env_file)
     if not api_key:
-        print(f"ERROR: CKEY_API_KEY is missing. Set it in env or {args.env_file}.", file=sys.stderr)
+        print(f"ERROR: VILAO_API_KEY is missing. Set it in env or {args.env_file}.", file=sys.stderr)
         return 1
     models_url = f"{upstream_base}/v1/models"
     try:
@@ -249,8 +275,16 @@ def main():
         endpoint_types = raw.get("supported_endpoint_types")
         if not isinstance(endpoint_types, list):
             endpoint_types = []
+        raw_options = raw.get("model_options")
+        model_options = raw_options if isinstance(raw_options, dict) else {}
         selected_models.append({
             "id": model_id,
+            "model_id": str(raw.get("model_id") or "").strip(),
+            "provider_prefix": str(raw.get("provider_prefix") or "").strip(),
+            "model_type": str(raw.get("model_type") or "").strip().lower(),
+            "pricing_mode": str(raw.get("pricing_mode") or "").strip().lower(),
+            "active": bool(raw["active"]) if isinstance(raw.get("active"), bool) else True,
+            "model_options": model_options,
             "context": int(raw.get("context") or raw.get("context_length") or 0),
             "max_output": int(raw.get("max_output") or 0),
             "owned_by": str(raw.get("owned_by") or "").strip(),
@@ -274,7 +308,7 @@ def main():
     if args.write_report:
         write_survey_report(args.write_report, cache_payload, now_ts)
     if not selected_models:
-        print(f"WARNING: {models_url} returned 0 models; check token permissions/group on provider.", file=sys.stderr)
+        print(f"WARNING: {models_url} returned 0 models; subscribe at least one model to this API key in Vilao Console.", file=sys.stderr)
     return 0
 if __name__ == "__main__":
     sys.exit(main())

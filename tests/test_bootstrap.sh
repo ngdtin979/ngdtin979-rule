@@ -24,15 +24,15 @@ echo "--- preflight: every source the bootstrap copies must exist ---"
 for REQUIRED_FILE in \
   "${REPO_ROOT}/AGENTS.md" \
   "${REPO_ROOT}/ANTIGRAVITY_SETUP.md" \
-  "${REPO_ROOT}/AGY_4GAUTO_PROXY.md" \
+  "${REPO_ROOT}/AGY_VILAO_PROXY.md" \
   "${REPO_ROOT}/MEMORY_TEMPLATE.md" \
-  "${REPO_ROOT}/skills/4gauto-api/SKILL.md" \
-  "${REPO_ROOT}/scripts/agy-4gauto" \
-  "${REPO_ROOT}/scripts/agy-4gauto.ps1" \
-  "${REPO_ROOT}/scripts/agy-4gauto.cmd" \
-  "${REPO_ROOT}/scripts/agy_4gauto_proxy.py" \
-  "${REPO_ROOT}/scripts/fourgauto_models_filler.py" \
-  "${REPO_ROOT}/scripts/agy_4gauto_ctl.sh" ; do
+  "${REPO_ROOT}/skills/vilao-api/SKILL.md" \
+  "${REPO_ROOT}/scripts/agy-vilao" \
+  "${REPO_ROOT}/scripts/agy-vilao.ps1" \
+  "${REPO_ROOT}/scripts/agy-vilao.cmd" \
+  "${REPO_ROOT}/scripts/agy_vilao_proxy.py" \
+  "${REPO_ROOT}/scripts/vilao_models_filler.py" \
+  "${REPO_ROOT}/scripts/agy_vilao_ctl.sh" ; do
   if [ -f "${REQUIRED_FILE}" ]; then
     pass "preflight source exists $(basename "${REQUIRED_FILE}")"
   else
@@ -40,20 +40,20 @@ for REQUIRED_FILE in \
   fi
 done
 echo "--- step 2: install root rules and the global skill ---"
-mkdir -p "${HOME}/.gemini/config/rules" "${HOME}/.gemini/config/skills/4gauto-api"
+mkdir -p "${HOME}/.gemini/config/rules" "${HOME}/.gemini/config/skills/vilao-api"
 cp "${HOME}/.config/ngdtin979-rule/AGENTS.md" "${HOME}/.gemini/AGENTS.md"
 cp "${HOME}/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md" \
-   "${HOME}/.config/ngdtin979-rule/AGY_4GAUTO_PROXY.md" \
+   "${HOME}/.config/ngdtin979-rule/AGY_VILAO_PROXY.md" \
    "${HOME}/.config/ngdtin979-rule/MEMORY_TEMPLATE.md" \
    "${HOME}/.gemini/config/rules/"
-cp "${HOME}/.config/ngdtin979-rule/skills/4gauto-api/SKILL.md" \
-   "${HOME}/.gemini/config/skills/4gauto-api/SKILL.md"
+cp "${HOME}/.config/ngdtin979-rule/skills/vilao-api/SKILL.md" \
+   "${HOME}/.gemini/config/skills/vilao-api/SKILL.md"
 for INSTALLED in \
   "${HOME}/.gemini/AGENTS.md" \
   "${HOME}/.gemini/config/rules/ANTIGRAVITY_SETUP.md" \
-  "${HOME}/.gemini/config/rules/AGY_4GAUTO_PROXY.md" \
+  "${HOME}/.gemini/config/rules/AGY_VILAO_PROXY.md" \
   "${HOME}/.gemini/config/rules/MEMORY_TEMPLATE.md" \
-  "${HOME}/.gemini/config/skills/4gauto-api/SKILL.md" ; do
+  "${HOME}/.gemini/config/skills/vilao-api/SKILL.md" ; do
   if [ -f "${INSTALLED}" ]; then
     pass "installed ${INSTALLED#${HOME}/}"
   else
@@ -67,13 +67,13 @@ else
   fail "AGENTS.md is ${AGENTS_BYTES} bytes, over the 24000 byte limit"
 fi
 echo "--- step 3: install the portable wrapper ---"
-mkdir -p "${HOME}/.local/share/agy-4gauto-proxy" "${HOME}/.local/bin"
-cp "${HOME}/.config/ngdtin979-rule/scripts/fourgauto_models_filler.py" \
-   "${HOME}/.local/share/agy-4gauto-proxy/fourgauto_models_filler.py"
-cp "${HOME}/.config/ngdtin979-rule/scripts/agy_4gauto_proxy.py" \
-   "${HOME}/.local/share/agy-4gauto-proxy/agy_4gauto_proxy.py"
-cp "${HOME}/.config/ngdtin979-rule/scripts/agy-4gauto" "${HOME}/.local/bin/agy-4gauto"
-for TARGET_SCRIPT in "${HOME}/.local/bin/agy-4gauto" ; do
+mkdir -p "${HOME}/.local/share/agy-vilao-proxy" "${HOME}/.local/bin"
+cp "${HOME}/.config/ngdtin979-rule/scripts/vilao_models_filler.py" \
+   "${HOME}/.local/share/agy-vilao-proxy/vilao_models_filler.py"
+cp "${HOME}/.config/ngdtin979-rule/scripts/agy_vilao_proxy.py" \
+   "${HOME}/.local/share/agy-vilao-proxy/agy_vilao_proxy.py"
+cp "${HOME}/.config/ngdtin979-rule/scripts/agy-vilao" "${HOME}/.local/bin/agy-vilao"
+for TARGET_SCRIPT in "${HOME}/.local/bin/agy-vilao" ; do
   CARRIAGE_RETURN_COUNT=$(tr -cd '\r' < "${TARGET_SCRIPT}" | wc -c)
   if [ "${CARRIAGE_RETURN_COUNT}" -ne 0 ] ; then
     tr -d '\r' < "${TARGET_SCRIPT}" > "${TARGET_SCRIPT}.lf"
@@ -99,35 +99,40 @@ for TARGET_SCRIPT in "${HOME}/.local/bin/agy-4gauto" ; do
     fail "${TARGET_SCRIPT} shebang is not clean: ${FIRST_LINE_INTERPRETER}"
   fi
 done
-chmod 755 "${HOME}/.local/bin/agy-4gauto"
-INSTALLED_MODE=$(ls -l "${HOME}/.local/bin/agy-4gauto" | cut -c1-10)
+chmod 755 "${HOME}/.local/bin/agy-vilao"
+INSTALLED_MODE=$(ls -l "${HOME}/.local/bin/agy-vilao" | cut -c1-10)
 if [ "${INSTALLED_MODE}" = "-rwxr-xr-x" ]; then
   pass "installed wrapper kept its executable bit after normalisation (${INSTALLED_MODE})"
 else
   fail "installed wrapper mode is ${INSTALLED_MODE}, expected -rwxr-xr-x"
 fi
 echo "--- the wrapper must reach its own help text, which is a real assertion ---"
-HELP_OUTPUT=$("${HOME}/.local/bin/agy-4gauto" help 2>&1 || true)
-if printf '%s' "${HELP_OUTPUT}" | grep -q "Usage: agy-4gauto"; then
-  pass "agy-4gauto help prints the documented usage banner"
+HELP_OUTPUT=$("${HOME}/.local/bin/agy-vilao" help 2>&1 || true)
+if printf '%s' "${HELP_OUTPUT}" | grep -q "Usage: agy-vilao"; then
+  pass "agy-vilao help prints the documented usage banner"
 else
-  fail "agy-4gauto help did not print the usage banner, got: ${HELP_OUTPUT}"
+  fail "agy-vilao help did not print the usage banner, got: ${HELP_OUTPUT}"
 fi
 if printf '%s' "${HELP_OUTPUT}" | grep -q "clear-key"; then
-  pass "agy-4gauto help lists the clear-key subcommand"
+  pass "agy-vilao help lists the clear-key subcommand"
 else
-  fail "agy-4gauto help does not list clear-key"
+  fail "agy-vilao help does not list clear-key"
+fi
+if printf '%s' "${HELP_OUTPUT}" | grep -q "https://api.vilao.ai"; then
+  pass "agy-vilao help documents https://api.vilao.ai"
+else
+  fail "agy-vilao help does not document https://api.vilao.ai"
 fi
 echo "--- help and key-status must work even with no agy binary on the machine ---"
 if printf '%s' "${HELP_OUTPUT}" | grep -q "agy binary not found"; then
-  fail "agy-4gauto help demanded the agy binary before printing usage"
+  fail "agy-vilao help demanded the agy binary before printing usage"
 else
-  pass "agy-4gauto help does not require the agy binary"
+  pass "agy-vilao help does not require the agy binary"
 fi
 echo "--- key-status must be the falsifiable sync gate, not a model line count ---"
-mkdir -p "${HOME}/.config/agy-4gauto-proxy"
-printf '%s\n' '{"model":"claude-fable-5-2","customModelsConfig":{"customModels":{"claude-fable-5-2":{"label":"claude-fable-5-2","modelName":"gemini-api://claude-fable-5-2"},"claude-opus-5-5":{"label":"claude-opus-5-5","modelName":"gemini-api://claude-opus-5-5"}}}}' > "${HOME}/.config/agy-4gauto-proxy/settings.json"
-KEY_STATUS_OUTPUT=$("${HOME}/.local/bin/agy-4gauto" key-status 2>&1 || true)
+mkdir -p "${HOME}/.config/agy-vilao-proxy"
+printf '%s\n' '{"model":"opc/deepseek-v4.1-flash","customModelsConfig":{"customModels":{"opc/deepseek-v4.1-flash":{"label":"opc/deepseek-v4.1-flash","modelName":"gemini-api://opc/deepseek-v4.1-flash"},"opc/claude-sonnet-4.6":{"label":"opc/claude-sonnet-4.6","modelName":"gemini-api://opc/claude-sonnet-4.6"}}}}' > "${HOME}/.config/agy-vilao-proxy/settings.json"
+KEY_STATUS_OUTPUT=$("${HOME}/.local/bin/agy-vilao" key-status 2>&1 || true)
 if printf '%s' "${KEY_STATUS_OUTPUT}" | grep -q "MODELS_COUNT:"; then
   pass "key-status reports a MODELS_COUNT field that Step 5 can gate on"
 else
@@ -139,8 +144,57 @@ if [ "${REPORTED_MODEL_COUNT}" = "2" ]; then
 else
   fail "key-status reported MODELS_COUNT as [${REPORTED_MODEL_COUNT}], expected 2"
 fi
+echo "--- vilao filler and proxy syntax + Vilao schema parse check ---"
+if python3 -m py_compile "${HOME}/.local/share/agy-vilao-proxy/vilao_models_filler.py" "${HOME}/.local/share/agy-vilao-proxy/agy_vilao_proxy.py"; then
+  pass "python3 py_compile succeeded for filler and proxy"
+else
+  fail "python3 py_compile failed"
+fi
+python3 - "${HOME}/.local/share/agy-vilao-proxy/vilao_models_filler.py" "${HOME}/.local/share/agy-vilao-proxy/agy_vilao_proxy.py" "${HOME}" <<'PYEOF'
+import importlib.util, json, os, sys, tempfile
+filler_path, proxy_path, home_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+spec_f = importlib.util.spec_from_file_location("vilao_models_filler", filler_path)
+filler = importlib.util.module_from_spec(spec_f)
+spec_f.loader.exec_module(filler)
+spec_p = importlib.util.spec_from_file_location("agy_vilao_proxy", proxy_path)
+proxy = importlib.util.module_from_spec(spec_p)
+spec_p.loader.exec_module(proxy)
+assert filler.DEFAULT_UPSTREAM_BASE == "https://api.vilao.ai"
+assert proxy.DEFAULT_UPSTREAM_BASE == "https://api.vilao.ai"
+assert filler.normalize_upstream_root("https://api.vilao.ai/v1/") == "https://api.vilao.ai"
+assert proxy.normalize_upstream_root("https://api.vilao.ai/v1") == "https://api.vilao.ai"
+sample_item = {
+    "id": "opc/deepseek-v4.1-flash",
+    "provider_prefix": "opc",
+    "model_type": "text",
+    "pricing_mode": "request",
+    "active": True,
+    "model_options": {"supports_tools": True, "supports_vision": False},
+}
+slug, entry = filler.build_custom_model_entry(sample_item, 256000)
+assert slug == "opc/deepseek-v4.1-flash"
+assert entry["modelName"] == "gemini-api://opc/deepseek-v4.1-flash"
+assert entry["modelFeatures"]["supportsImages"] is False
+assert entry["modelFeatures"]["supportsToolCalls"] is True
+class DummyServer:
+    lite_model = ""
+    flash_model = ""
+    pro_model = ""
+cache_file = os.path.join(home_dir, ".config", "agy-vilao-proxy", "models_cache.json")
+with open(cache_file, "w", encoding="utf-8") as fh:
+    json.dump({"selected_models": [sample_item]}, fh)
+proxy.DEFAULT_CACHE_PATH = cache_file
+clean_path, resolved_model, orig = proxy.resolve_request_route("/v1beta/models/opc%2Fdeepseek-v4.1-flash:streamGenerateContent?alt=sse", DummyServer())
+assert resolved_model == "opc/deepseek-v4.1-flash", (clean_path, resolved_model)
+assert orig == ""
+PYEOF
+if [ $? -eq 0 ]; then
+  pass "vilao filler and proxy handle Vilao model IDs and options cleanly"
+else
+  fail "vilao filler and proxy unit assertions failed"
+fi
 echo "--- regression guard: model listing includes agy builtins, so it cannot gate sync ---"
-if grep -q "gemini-4-neon" "${REPO_ROOT}/scripts/agy-4gauto" ; then
+if grep -q "gemini-4-neon" "${REPO_ROOT}/scripts/agy-vilao" ; then
   fail "wrapper hardcodes a builtin model name, the builtins assumption must be revisited"
 else
   pass "builtin model names are absent from the wrapper, so models output comes from agy itself"
@@ -176,9 +230,9 @@ AWK_SECTION_PAIRING='
   {
     if (in_bash || in_powershell) {
       line = $0
-      while (match(line, /agy-4gauto[ \t]+[a-z][a-z-]*/)) {
+      while (match(line, /agy-vilao[ \t]+[a-z][a-z-]*/)) {
         token = substr(line, RSTART, RLENGTH)
-        sub(/agy-4gauto[ \t]+/, "", token)
+        sub(/agy-vilao[ \t]+/, "", token)
         if (token in known_flag) {
           if (in_bash && index(" " bash_subcommands " ", " " token " ") == 0) { bash_subcommands = bash_subcommands " " token }
           if (in_powershell && index(" " powershell_subcommands " ", " " token " ") == 0) { powershell_subcommands = powershell_subcommands " " token }
@@ -193,17 +247,17 @@ UNPAIRED_COMMANDS=$(awk -v known_list=" sync models set-key key-status clear-key
   "${AWK_SECTION_PAIRING}" "${REPO_ROOT}/BOOTSTRAP.md" | sed 's/ -> /: /')
 UNPAIRED_COUNT=$(printf '%s' "${UNPAIRED_COMMANDS}" | grep -c . || true)
 if [ "${UNPAIRED_COUNT}" -eq 0 ]; then
-  pass "every step that runs agy-4gauto in bash also gives the same command for Windows"
+  pass "every step that runs agy-vilao in bash also gives the same command for Windows"
 else
-  fail "agy-4gauto command(s) documented in bash with no Windows form in that same step:"
+  fail "agy-vilao command(s) documented in bash with no Windows form in that same step:"
   printf '%s\n' "${UNPAIRED_COMMANDS}" | while read -r UNPAIRED_LINE ; do
     echo "  ${UNPAIRED_LINE}" >&2
   done
 fi
-if grep -q 'agy-4gauto\.cmd' "${REPO_ROOT}/BOOTSTRAP.md" ; then
-  pass "BOOTSTRAP.md names the Windows entry point agy-4gauto.cmd"
+if grep -q 'agy-vilao\.cmd' "${REPO_ROOT}/BOOTSTRAP.md" ; then
+  pass "BOOTSTRAP.md names the Windows entry point agy-vilao.cmd"
 else
-  fail "BOOTSTRAP.md never names agy-4gauto.cmd, so a Windows user has no runnable command"
+  fail "BOOTSTRAP.md never names agy-vilao.cmd, so a Windows user has no runnable command"
 fi
 if grep -qi 'exit 127' "${REPO_ROOT}/BOOTSTRAP.md" ; then
   pass "BOOTSTRAP.md records the measured 127 failure that the Windows form prevents"

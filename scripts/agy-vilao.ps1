@@ -3,13 +3,13 @@ param(
     [string[]]$ArgsList
 )
 $ErrorActionPreference = "Stop"
-$ConfigDir = Join-Path $env:USERPROFILE ".config\agy-4gauto-proxy"
-$ShareDir = Join-Path $env:USERPROFILE ".local\share\agy-4gauto-proxy"
+$ConfigDir = Join-Path $env:USERPROFILE ".config\agy-vilao-proxy"
+$ShareDir = Join-Path $env:USERPROFILE ".local\share\agy-vilao-proxy"
 $EnvFile = Join-Path $ConfigDir "env"
 $SettingsFile = Join-Path $ConfigDir "settings.json"
-$FillerScript = Join-Path $ShareDir "fourgauto_models_filler.py"
-$ProxyScript = Join-Path $ShareDir "agy_4gauto_proxy.py"
-$ReportFile = Join-Path $ConfigDir "CKEY_SURVEY.md"
+$FillerScript = Join-Path $ShareDir "vilao_models_filler.py"
+$ProxyScript = Join-Path $ShareDir "agy_vilao_proxy.py"
+$ReportFile = Join-Path $ConfigDir "VILAO_SURVEY.md"
 function Find-Python {
     $candidates = @(
         (Get-Command python -ErrorAction SilentlyContinue | Where-Object { $_.Source -notmatch "WindowsApps" } | Select-Object -First 1 -ExpandProperty Source),
@@ -56,12 +56,12 @@ function Load-EnvFile {
     }
 }
 Load-EnvFile
-$ProxyHost = if ($env:AGY_CKEY_PROXY_HOST) { $env:AGY_CKEY_PROXY_HOST } else { "127.0.0.1" }
-$ProxyPort = if ($env:AGY_CKEY_PROXY_PORT) { $env:AGY_CKEY_PROXY_PORT } else { "18789" }
-$SyncTtlSeconds = if ($env:AGY_CKEY_SYNC_TTL_SECONDS) { $env:AGY_CKEY_SYNC_TTL_SECONDS } else { "300" }
+$ProxyHost = if ($env:AGY_VILAO_PROXY_HOST) { $env:AGY_VILAO_PROXY_HOST } elseif ($env:AGY_CKEY_PROXY_HOST) { $env:AGY_CKEY_PROXY_HOST } else { "127.0.0.1" }
+$ProxyPort = if ($env:AGY_VILAO_PROXY_PORT) { $env:AGY_VILAO_PROXY_PORT } elseif ($env:AGY_CKEY_PROXY_PORT) { $env:AGY_CKEY_PROXY_PORT } else { "18789" }
+$SyncTtlSeconds = if ($env:AGY_VILAO_SYNC_TTL_SECONDS) { $env:AGY_VILAO_SYNC_TTL_SECONDS } elseif ($env:AGY_CKEY_SYNC_TTL_SECONDS) { $env:AGY_CKEY_SYNC_TTL_SECONDS } else { "300" }
 $ProxyUrl = "http://${ProxyHost}:${ProxyPort}"
-[Environment]::SetEnvironmentVariable("AGY_CKEY_PROXY_HOST", $ProxyHost, "Process")
-[Environment]::SetEnvironmentVariable("AGY_CKEY_PROXY_PORT", $ProxyPort, "Process")
+[Environment]::SetEnvironmentVariable("AGY_VILAO_PROXY_HOST", $ProxyHost, "Process")
+[Environment]::SetEnvironmentVariable("AGY_VILAO_PROXY_PORT", $ProxyPort, "Process")
 if ($ProxyPort -eq "18789") {
     $PidFile = Join-Path $ConfigDir "proxy.pid"
     $LogFile = Join-Path $ConfigDir "proxy.log"
@@ -135,7 +135,7 @@ function Start-Proxy {
             return
         }
     }
-    throw "ERROR: agy-4gauto proxy failed to become healthy on $ProxyUrl. Check $LogFile and $LogFile.err"
+    throw "ERROR: agy-vilao proxy failed to become healthy on $ProxyUrl. Check $LogFile and $LogFile.err"
 }
 function Stop-Proxy {
     if (Test-Path $PidFile) {
@@ -147,7 +147,7 @@ function Stop-Proxy {
     }
     Remove-Item $AutostartFile -Force -ErrorAction SilentlyContinue
 }
-function Invoke-SyncDeals {
+function Invoke-SyncModels {
     param([string[]]$ExtraArgs)
     $pythonBin = Find-Python
     $syncArgs = @($FillerScript, "--print-table", "--write-report", $ReportFile)
@@ -266,7 +266,7 @@ function Set-ApiKey {
     } elseif ([Console]::IsInputRedirected) {
         $inputKey = [Console]::In.ReadToEnd()
     } else {
-        $secureInput = Read-Host "Enter CKEY API key (sk-...)" -AsSecureString
+        $secureInput = Read-Host "Enter Vilao API key (sk-...)" -AsSecureString
         $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureInput)
         try {
             $inputKey = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
@@ -275,36 +275,36 @@ function Set-ApiKey {
         }
     }
     $inputKey = ($inputKey -replace '[\r\n]', '').Trim()
-    if (-not $inputKey -or $inputKey -eq "sk-YOUR_CKEY_API_KEY") {
-        throw "ERROR: Invalid or empty CKEY API key."
+    if (-not $inputKey -or $inputKey -eq "sk-YOUR_VILAO_API_KEY" -or $inputKey -eq "sk-YOUR_CKEY_API_KEY") {
+        throw "ERROR: Invalid or empty Vilao API key."
     }
     if (-not $inputKey.StartsWith("sk-")) {
-        throw "ERROR: CKEY API key must start with sk-."
+        throw "ERROR: Vilao API key must start with sk-."
     }
     if ($inputKey.Length -lt 10 -or $inputKey -notmatch '^[A-Za-z0-9._-]+$') {
-        throw "ERROR: CKEY API key format is invalid."
+        throw "ERROR: Vilao API key format is invalid."
     }
-    $upstreamBase = if ($cliUpstream) { $cliUpstream } elseif ($env:CKEY_UPSTREAM_BASE) { $env:CKEY_UPSTREAM_BASE } else { "https://4gauto.fun" }
+    $upstreamBase = if ($cliUpstream) { $cliUpstream } elseif ($env:VILAO_UPSTREAM_BASE) { $env:VILAO_UPSTREAM_BASE } else { "https://api.vilao.ai" }
     $upstreamBase = $upstreamBase.TrimEnd('/')
     if ($upstreamBase.EndsWith('/v1')) {
         $upstreamBase = $upstreamBase.Substring(0, $upstreamBase.Length - 3).TrimEnd('/')
     }
     if (-not $upstreamBase) {
-        $upstreamBase = "https://4gauto.fun"
+        $upstreamBase = "https://api.vilao.ai"
     }
     New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
     $envLines = @(
-        "CKEY_API_KEY=`"$inputKey`"",
-        "CKEY_UPSTREAM_BASE=`"$upstreamBase`"",
-        "AGY_CKEY_PROXY_HOST=`"$ProxyHost`"",
-        "AGY_CKEY_PROXY_PORT=`"$ProxyPort`""
+        "VILAO_API_KEY=`"$inputKey`"",
+        "VILAO_UPSTREAM_BASE=`"$upstreamBase`"",
+        "AGY_VILAO_PROXY_HOST=`"$ProxyHost`"",
+        "AGY_VILAO_PROXY_PORT=`"$ProxyPort`""
     )
     $optionalVars = @(
-        "AGY_CKEY_PROTOCOL", "AGY_CKEY_MAX_CONTEXT", "AGY_CKEY_UPSTREAM_TIMEOUT",
-        "AGY_CKEY_FAILOVER", "AGY_CKEY_COOLDOWN_SECONDS", "AGY_CKEY_MAX_RETRY_WAIT",
-        "AGY_CKEY_MIN_INTERVAL_MS", "AGY_CKEY_FALLBACK_MODELS", "AGY_CKEY_LITE_MODEL",
-        "AGY_CKEY_FLASH_MODEL", "AGY_CKEY_PRO_MODEL", "AGY_CKEY_SYNC_TTL_SECONDS",
-        "AGY_CKEY_SYNC_TIMEOUT_SECONDS"
+        "AGY_VILAO_PROTOCOL", "AGY_VILAO_MAX_CONTEXT", "AGY_VILAO_UPSTREAM_TIMEOUT",
+        "AGY_VILAO_FAILOVER", "AGY_VILAO_COOLDOWN_SECONDS", "AGY_VILAO_MAX_RETRY_WAIT",
+        "AGY_VILAO_MIN_INTERVAL_MS", "AGY_VILAO_FALLBACK_MODELS", "AGY_VILAO_LITE_MODEL",
+        "AGY_VILAO_FLASH_MODEL", "AGY_VILAO_PRO_MODEL", "AGY_VILAO_SYNC_TTL_SECONDS",
+        "AGY_VILAO_SYNC_TIMEOUT_SECONDS"
     )
     foreach ($varName in $optionalVars) {
         $varVal = [Environment]::GetEnvironmentVariable($varName, "Process")
@@ -319,19 +319,19 @@ function Set-ApiKey {
     $envFileAcl.SetAccessRuleProtection($true, $false)
     $envFileAcl.SetAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($currentUserIdentity, "FullControl", "Allow")))
     Set-Acl -Path $EnvFile -AclObject $envFileAcl
-    [Environment]::SetEnvironmentVariable("CKEY_API_KEY", $inputKey, "Process")
-    [Environment]::SetEnvironmentVariable("CKEY_UPSTREAM_BASE", $upstreamBase, "Process")
-    Write-Host "CKEY_API_KEY saved (length: $($inputKey.Length), ACL: $currentUserIdentity only) -> $EnvFile"
+    [Environment]::SetEnvironmentVariable("VILAO_API_KEY", $inputKey, "Process")
+    [Environment]::SetEnvironmentVariable("VILAO_UPSTREAM_BASE", $upstreamBase, "Process")
+    Write-Host "VILAO_API_KEY saved (length: $($inputKey.Length), ACL: $currentUserIdentity only) -> $EnvFile"
     if (Test-ProxyHealth) {
         if ((Get-RemainingSessionCount) -eq 0) {
             Stop-Proxy
             Start-Proxy
         } else {
-            Write-Host "NOTE: Active agy-4gauto sessions are using the proxy; run 'agy-4gauto restart' once idle."
+            Write-Host "NOTE: Active agy-vilao sessions are using the proxy; run 'agy-vilao restart' once idle."
         }
     }
     if ($runSync) {
-        Invoke-SyncDeals
+        Invoke-SyncModels
     }
 }
 function Invoke-LaunchAgy {
@@ -401,7 +401,7 @@ $cmd = if ($ArgsList -and $ArgsList.Count -gt 0) { $ArgsList[0] } else { "" }
 $restArgs = if ($ArgsList -and $ArgsList.Count -gt 1) { $ArgsList[1..($ArgsList.Count - 1)] } else { @() }
 switch ($cmd) {
     { $_ -in @("sync", "deals") } {
-        Invoke-SyncDeals $restArgs
+        Invoke-SyncModels $restArgs
         exit 0
     }
     "models" {
@@ -415,19 +415,19 @@ switch ($cmd) {
     "start" {
         Remove-Item $AutostartFile -Force -ErrorAction SilentlyContinue
         Start-Proxy
-        Write-Host "agy-4gauto proxy started at $ProxyUrl"
+        Write-Host "agy-vilao proxy started at $ProxyUrl"
         exit 0
     }
     "stop" {
         Stop-Proxy
-        Write-Host "agy-4gauto proxy stopped"
+        Write-Host "agy-vilao proxy stopped"
         exit 0
     }
     "restart" {
         Remove-Item $AutostartFile -Force -ErrorAction SilentlyContinue
         Stop-Proxy
         Start-Proxy
-        Write-Host "agy-4gauto proxy restarted at $ProxyUrl"
+        Write-Host "agy-vilao proxy restarted at $ProxyUrl"
         exit 0
     }
     "status" {
@@ -442,13 +442,14 @@ switch ($cmd) {
         }
         exit 0
     }
-    { $_ -in @("set-key", "api-key", "ckey-api") } {
+    { $_ -in @("set-key", "api-key", "vilao-api") } {
         Set-ApiKey $restArgs
         exit 0
     }
     "key-status" {
-        if ($env:CKEY_API_KEY -and $env:CKEY_API_KEY -ne "sk-YOUR_CKEY_API_KEY") {
-            Write-Host "KEY_STATUS: configured (length: $($env:CKEY_API_KEY.Length), file: $EnvFile)"
+        $effectiveKey = if ($env:VILAO_API_KEY) { $env:VILAO_API_KEY } else { $env:CKEY_API_KEY }
+        if ($effectiveKey -and $effectiveKey -ne "sk-YOUR_VILAO_API_KEY" -and $effectiveKey -ne "sk-YOUR_CKEY_API_KEY") {
+            Write-Host "KEY_STATUS: configured (length: $($effectiveKey.Length), file: $EnvFile)"
         } else {
             Write-Host "KEY_STATUS: missing ($EnvFile)"
         }
@@ -458,7 +459,7 @@ switch ($cmd) {
     "clear-key" {
         Stop-Proxy
         Remove-Item $EnvFile -Force -ErrorAction SilentlyContinue
-        Write-Host "CKEY_API_KEY cleared ($EnvFile)"
+        Write-Host "VILAO_API_KEY cleared ($EnvFile)"
         exit 0
     }
     "stats" {
@@ -468,16 +469,16 @@ switch ($cmd) {
     "run" {
         Invoke-LaunchAgy $restArgs
     }
-    { $_ -in @("help", "--help-ckey") } {
+    { $_ -in @("help", "--help-vilao") } {
         Write-Host @"
-Usage: agy-4gauto [command | agy-flags...]
+Usage: agy-vilao [command | agy-flags...]
 Commands:
-  run               Launch agy-4gauto explicitly (same as default, includes --dangerously-skip-permissions)
-  sync | deals      Fetch 100% of /v1/models from upstream into settings.json (no filtering)
-  models            List available models in agy-4gauto
-  set-key [sk-...]  Save or update API key (optional --upstream https://4gauto.fun) and sync models
+  run               Launch agy-vilao explicitly (same as default, includes --dangerously-skip-permissions)
+  sync | deals      Fetch subscribed /v1/models from upstream into settings.json (no filtering)
+  models            List available models in agy-vilao
+  set-key [sk-...]  Save or update API key (optional --upstream https://api.vilao.ai) and sync models
   key-status        Show API key configuration status, proxy status, and model count
-  clear-key         Stop proxy and remove saved CKEY_API_KEY env file
+  clear-key         Stop proxy and remove saved VILAO_API_KEY env file
   start             Start local normalization proxy in background
   stop              Stop background proxy
   restart           Restart background proxy
@@ -486,7 +487,7 @@ Commands:
   logs              Show recent proxy log lines
   help              Show this help
 Default (no command or agy flags):
-  Auto-sync 100% /v1/models from upstream (default https://4gauto.fun), resolve --model <id> to custom gemini-api:// automatically, auto --dangerously-skip-permissions, and local Gemini/OpenAI proxy.
+  Auto-sync /v1/models from upstream (default https://api.vilao.ai), resolve --model <id> to custom gemini-api:// automatically, auto --dangerously-skip-permissions, and local Gemini/OpenAI proxy.
 "@
         exit 0
     }

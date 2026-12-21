@@ -1,0 +1,64 @@
+---
+trigger: model_decision
+description: "Huong dan thiet lap proxy cho Antigravity CLI (agy-vilao) ket noi Vilao AI (https://api.vilao.ai, OpenAI /v1/chat/completions) hoac endpoint tuong thich, dong bo toan bo /v1/models da dang ky tren key."
+---
+# Antigravity CLI (`agy-vilao`) + Proxy Noi bo (Vilao AI / OpenAI & Gemini)
+
+Tai lieu nay huong dan thiet lap **Antigravity CLI (`agy`)** ket noi toi **Vilao AI** (`https://api.vilao.ai`, tai lieu chinh thuc tai `https://vilao.ai/vi/docs/quickstart`) thong qua proxy chuan hoa & dich giao thuc noi bo (`127.0.0.1:18789`), giu nguyen cau hinh tai khoan Google goc tai `~/.gemini/antigravity-cli/settings.json`.
+
+## 1. Nguyen ly Hoat dong & Ly do Can Proxy Noi bo
+
+- **Upstream mac dinh:** `https://api.vilao.ai` (tai lieu Vilao ghi Base URL la `https://api.vilao.ai/v1`; ca wrapper va proxy tu dong cat `/v1` thua de goi dung `/v1/models`, `/v1/chat/completions`, hoac `/v1beta/models/...`).
+- **Van de khi tro `agy` thang:**
+  1. Theo tai lieu Vilao (`https://vilao.ai/vi/docs/api-reference`), Vilao chi nhan `Authorization: Bearer sk-...` (hoac `x-api-key` cho Anthropic), **khong ho tro `x-goog-api-key` hay `?key=`** ma `agy` gui mac dinh o che do `GEMINI_API_KEY`.
+  2. `agy` gui request dinh dang Gemini (`/v1beta/models/<model>:streamGenerateContent?alt=sse` va `:countTokens`) voi `parametersJsonSchema` (JSON Schema Draft 2020-12), trong khi Marketplace cua Vilao van hanh chuan OpenAI `/v1/chat/completions` cho da dang ho model (`gpt-*`, `claude-*`, `deepseek-*`, `gemini-*`, `qwen-*`, `o3`, `grok-*`).
+  3. Vilao su dung ma model dang `prefix/model-id` (vd: `opc/deepseek-v4.1-flash`) tren `/v1/models` cho cac key chon model hoac Unlimited models; `agy` khong tu nhan ma co `/` hoac ten model tuy chinh neu khong nap vao `customModelsConfig` hoac truyen `gemini-api://...`.
+- **Giai phap (`agy_vilao_proxy.py` + `vilao_models_filler.py` + `agy-vilao`):**
+  1. **Dong bo toan bo `/v1/models` tren key, khong loc:** `vilao_models_filler.py` lay **tat ca** model ma `<VILAO_UPSTREAM_BASE>/v1/models` tra ve (bao gom `id` dang `prefix/model-id`, `provider_prefix`, `model_type`, `pricing_mode`, `model_options`), giu nguyen ten goc (`label = id`, `modelName = gemini-api://<id>`). So luong model phu thuoc truc tiep vao cac model da subscribe trong API key (hoac combo dinh tuyen) tren Vilao Console; neu key chua subscribe model nao thi `/v1/models` tra ve `0`.
+  2. **Tu dong chen `gemini-api://` cho `--model`:** Wrapper `agy-vilao` tu dong truyen `--model` mac dinh khi khoi dong va tu dong them `gemini-api://` neu nguoi dung truyen `--model <ten-model>` bat ky.
+  3. **Dich giao thuc Gemini <-> OpenAI (`/v1/chat/completions`):** Proxy noi bo `127.0.0.1:18789` chuyen `x-goog-api-key` -> `Authorization: Bearer <VILAO_API_KEY>`, xu ly `:countTokens` cuc bo, giai ma `%2F` cho model co dau `/`, chuyen `systemInstruction`, `contents`, `functionCall`/`functionResponse`, `tools` (`parametersJsonSchema` -> `parameters` chuan OpenAI), tu dong bo tham so khong tuong thich (`stream_options`, `response_format`, `max_tokens`, `temperature`, `top_p`) khi upstream bao HTTP 400, va stream SSE OpenAI (`delta.content`, `delta.tool_calls`, `reasoning_content`, `usage`) ve dung dinh dang Gemini SSE cho `agy`.
+  4. **Chong ngat quang & failover:** Loc dong non-data tren luong SSE, ho tro cooldown `429` va failover cung ho model trong `selected_models`, thong ke chi tiet tai `/stats` va `agy-vilao stats`.
+
+## 2. Luu & Quan ly API Key An toan (`chmod 600` & `/vilao-api`)
+
+Dung lenh `/vilao-api <sk-...>` trong `agy` hoac `agy-vilao set-key` ngoai terminal (nhap an, tu dong ghi `~/.config/agy-vilao-proxy/env` voi `chmod 700` thu muc, `chmod 600` tep):
+
+```bash
+VILAO_API_KEY="sk-YOUR_VILAO_API_KEY"
+VILAO_UPSTREAM_BASE="https://api.vilao.ai"
+AGY_VILAO_PROXY_HOST="127.0.0.1"
+AGY_VILAO_PROXY_PORT="18789"
+```
+
+- Doi endpoint tuy chon (neu dung reseller hoac endpoint rieng cua provider tren Vilao): `agy-vilao set-key --upstream https://api.vilao.ai` (hoac dat `VILAO_UPSTREAM_BASE`).
+- Kiem tra trang thai key: `/vilao-api status` hoac `agy-vilao key-status`.
+- Xoa key: `/vilao-api clear` hoac `agy-vilao clear-key`.
+- Luu y loi tu Vilao: `401` (key sai/thieu), `402` (so du vi bang 0), `403` (model chua duoc subscribe vao key tren Vilao Console -> LLM -> API Keys -> Subscriptions).
+
+## 3. Cac Tep Thuc thi (Nguon chuan tai `~/.config/ngdtin979-rule/scripts/`)
+
+- `~/.local/share/agy-vilao-proxy/vilao_models_filler.py`: Dong bo toan bo danh sach ma `<VILAO_UPSTREAM_BASE>/v1/models` tra ve vao `~/.config/agy-vilao-proxy/settings.json` (khong loc, giu nguyen ten model goc).
+- `~/.local/share/agy-vilao-proxy/agy_vilao_proxy.py`: Proxy HTTP/1.1 chunked SSE chay tren `127.0.0.1:18789`, ho tro ca OpenAI `/v1/chat/completions` lan Gemini `/v1beta/models/...` voi `Authorization: Bearer`.
+- `~/.local/bin/agy-vilao` (hoac `agy-vilao.cmd` + `agy-vilao.ps1` tren Windows): Wrapper di dong tu dong sync `/v1/models`, tu dong resolve `--model` sang `gemini-api://`, mac dinh them `--dangerously-skip-permissions`, va tu dong bat/tat proxy noi bo.
+- `/sdcard/ngdtin979-rule/scripts/agy_vilao_ctl.sh`: Script dieu khien dung chung cho ca Termux goc lan Ubuntu PRoot.
+
+## 4. Lenh Su dung & Kiem chung
+
+```bash
+agy-vilao set-key
+agy-vilao key-status
+agy-vilao sync
+agy-vilao models
+agy-vilao
+agy-vilao -p "Kiem tra trang thai repo"
+agy-vilao --model opc/deepseek-v4.1-flash -p "Reply OK"
+```
+
+### 4.1 Phan biet `key-status` va `models` khi kiem chung
+
+Hai lenh nay tra loi hai cau hoi khac nhau. Dung sai lenh se dan den ket luan sai ve trang thai dong bo:
+
+- **`agy-vilao key-status` la cong kiem chung that.** Dong `MODELS_COUNT: <n>` la so model da dong bo tu `/v1/models` va ghi vao `settings.json`. `MODELS_COUNT: 0` la bang chung duy nhat cho thay buoc sync that bai hoac key chua subscribe model nao tren Vilao Console. Day la lenh phai dung khi can khang dinh "sync thanh cong hay khong".
+- **`agy-vilao models` KHONG dung de kiem chung sync.** Lenh nay chay `agy --no-server --settings <file> models`, va `agy` luon tron **danh muc model tich hop cua chinh no** (`gemini-4-neon-*`, `gemini-4-carbon-*`, `gemini-4-hydrogen-*`, `gemini-4-argon-*`, `gemini-3.x-flash-*`, `gemini-3.1-pro-*`) vao ket qua truoc khi in ra. Danh muc tich hop nay khong phu thuoc proxy, khong phu thuoc API key va khong phu thuoc upstream, nen **danh sach khong bao gio rong** du proxy da chet va key da sai. Chi cac dong trung ten voi model upstream moi la model that su goi duoc qua proxy.
+
+Ket luan thuc hanh: muon biet upstream that su co gi thi doc `MODELS_COUNT` trong `key-status`, hoac goi thang `/v1beta/models` tren proxy dang chay. Muon biet `agy` se chap nhan ten model nao thi dung `models`, nhung phai nho phan lon ket qua la model tich hop khong dat toi upstream.

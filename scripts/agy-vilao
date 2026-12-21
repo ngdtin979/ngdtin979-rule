@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-CONFIG_DIR="${HOME}/.config/agy-4gauto-proxy"
-SHARE_DIR="${HOME}/.local/share/agy-4gauto-proxy"
+CONFIG_DIR="${HOME}/.config/agy-vilao-proxy"
+SHARE_DIR="${HOME}/.local/share/agy-vilao-proxy"
 ENV_FILE="${CONFIG_DIR}/env"
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
-FILLER_SCRIPT="${SHARE_DIR}/fourgauto_models_filler.py"
-PROXY_SCRIPT="${SHARE_DIR}/agy_4gauto_proxy.py"
+FILLER_SCRIPT="${SHARE_DIR}/vilao_models_filler.py"
+PROXY_SCRIPT="${SHARE_DIR}/agy_vilao_proxy.py"
+REPORT_FILE="${CONFIG_DIR}/VILAO_SURVEY.md"
 resolve_python_interpreter() {
   local candidate
   for candidate in python3 python py ; do
@@ -19,12 +20,12 @@ resolve_python_interpreter() {
   done
   return 1
 }
-PYTHON_BIN="${AGY_4GAUTO_PYTHON_BIN:-}"
+PYTHON_BIN="${AGY_VILAO_PYTHON_BIN:-${AGY_4GAUTO_PYTHON_BIN:-}}"
 if [ -z "${PYTHON_BIN}" ] ; then
   PYTHON_BIN=$(resolve_python_interpreter || true)
 fi
 if [ -z "${PYTHON_BIN}" ] ; then
-  echo "ERROR: no working Python 3 interpreter found. Install Python 3, or set AGY_4GAUTO_PYTHON_BIN to its path." >&2
+  echo "ERROR: no working Python 3 interpreter found. Install Python 3, or set AGY_VILAO_PYTHON_BIN to its path." >&2
   echo "NOTE: on Windows the Microsoft Store python3 alias is a stub that exits 49; install real Python 3 and use the .ps1 wrapper instead of this script." >&2
   exit 1
 fi
@@ -41,72 +42,67 @@ require_agy_bin() {
   fi
   return 0
 }
-if [ -d "/sdcard/ngdtin979-rule" ]; then
-  REPORT_FILE="/sdcard/ngdtin979-rule/CKEY_SURVEY.md"
-else
-  REPORT_FILE="${CONFIG_DIR}/CKEY_SURVEY.md"
-fi
-CALLER_CKEY_API_KEY="${CKEY_API_KEY:-}"
-CALLER_CKEY_UPSTREAM_BASE="${CKEY_UPSTREAM_BASE:-}"
-CALLER_PROXY_PROTOCOL="${AGY_CKEY_PROTOCOL:-}"
-CALLER_PROXY_HOST="${AGY_CKEY_PROXY_HOST:-}"
-CALLER_PROXY_PORT="${AGY_CKEY_PROXY_PORT:-}"
-CALLER_MAX_CONTEXT="${AGY_CKEY_MAX_CONTEXT:-}"
-CALLER_UPSTREAM_TIMEOUT="${AGY_CKEY_UPSTREAM_TIMEOUT:-}"
-CALLER_FAILOVER="${AGY_CKEY_FAILOVER:-}"
-CALLER_COOLDOWN_SECONDS="${AGY_CKEY_COOLDOWN_SECONDS:-}"
-CALLER_MAX_RETRY_WAIT="${AGY_CKEY_MAX_RETRY_WAIT:-}"
-CALLER_MIN_INTERVAL_MS="${AGY_CKEY_MIN_INTERVAL_MS:-}"
-CALLER_FALLBACK_MODELS="${AGY_CKEY_FALLBACK_MODELS:-}"
-CALLER_LITE_MODEL="${AGY_CKEY_LITE_MODEL:-}"
-CALLER_FLASH_MODEL="${AGY_CKEY_FLASH_MODEL:-}"
-CALLER_PRO_MODEL="${AGY_CKEY_PRO_MODEL:-}"
-CALLER_SYNC_TTL="${AGY_CKEY_SYNC_TTL_SECONDS:-}"
-CALLER_SYNC_TIMEOUT="${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-}"
+CALLER_VILAO_API_KEY="${VILAO_API_KEY:-${CKEY_API_KEY:-}}"
+CALLER_VILAO_UPSTREAM_BASE="${VILAO_UPSTREAM_BASE:-}"
+CALLER_PROXY_PROTOCOL="${AGY_VILAO_PROTOCOL:-${AGY_CKEY_PROTOCOL:-}}"
+CALLER_PROXY_HOST="${AGY_VILAO_PROXY_HOST:-${AGY_CKEY_PROXY_HOST:-}}"
+CALLER_PROXY_PORT="${AGY_VILAO_PROXY_PORT:-${AGY_CKEY_PROXY_PORT:-}}"
+CALLER_MAX_CONTEXT="${AGY_VILAO_MAX_CONTEXT:-${AGY_CKEY_MAX_CONTEXT:-}}"
+CALLER_UPSTREAM_TIMEOUT="${AGY_VILAO_UPSTREAM_TIMEOUT:-${AGY_CKEY_UPSTREAM_TIMEOUT:-}}"
+CALLER_FAILOVER="${AGY_VILAO_FAILOVER:-${AGY_CKEY_FAILOVER:-}}"
+CALLER_COOLDOWN_SECONDS="${AGY_VILAO_COOLDOWN_SECONDS:-${AGY_CKEY_COOLDOWN_SECONDS:-}}"
+CALLER_MAX_RETRY_WAIT="${AGY_VILAO_MAX_RETRY_WAIT:-${AGY_CKEY_MAX_RETRY_WAIT:-}}"
+CALLER_MIN_INTERVAL_MS="${AGY_VILAO_MIN_INTERVAL_MS:-${AGY_CKEY_MIN_INTERVAL_MS:-}}"
+CALLER_FALLBACK_MODELS="${AGY_VILAO_FALLBACK_MODELS:-${AGY_CKEY_FALLBACK_MODELS:-}}"
+CALLER_LITE_MODEL="${AGY_VILAO_LITE_MODEL:-${AGY_CKEY_LITE_MODEL:-}}"
+CALLER_FLASH_MODEL="${AGY_VILAO_FLASH_MODEL:-${AGY_CKEY_FLASH_MODEL:-}}"
+CALLER_PRO_MODEL="${AGY_VILAO_PRO_MODEL:-${AGY_CKEY_PRO_MODEL:-}}"
+CALLER_SYNC_TTL="${AGY_VILAO_SYNC_TTL_SECONDS:-${AGY_CKEY_SYNC_TTL_SECONDS:-}}"
+CALLER_SYNC_TIMEOUT="${AGY_VILAO_SYNC_TIMEOUT_SECONDS:-${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-}}"
 if [ -f "${ENV_FILE}" ]; then
   set -a
   . "${ENV_FILE}"
   set +a
 fi
-[ -n "${CALLER_CKEY_API_KEY}" ] && CKEY_API_KEY="${CALLER_CKEY_API_KEY}"
-[ -n "${CALLER_CKEY_UPSTREAM_BASE}" ] && CKEY_UPSTREAM_BASE="${CALLER_CKEY_UPSTREAM_BASE}"
-[ -n "${CALLER_PROXY_PROTOCOL}" ] && AGY_CKEY_PROTOCOL="${CALLER_PROXY_PROTOCOL}"
-[ -n "${CALLER_PROXY_HOST}" ] && AGY_CKEY_PROXY_HOST="${CALLER_PROXY_HOST}"
-[ -n "${CALLER_PROXY_PORT}" ] && AGY_CKEY_PROXY_PORT="${CALLER_PROXY_PORT}"
-[ -n "${CALLER_MAX_CONTEXT}" ] && AGY_CKEY_MAX_CONTEXT="${CALLER_MAX_CONTEXT}"
-[ -n "${CALLER_UPSTREAM_TIMEOUT}" ] && AGY_CKEY_UPSTREAM_TIMEOUT="${CALLER_UPSTREAM_TIMEOUT}"
-[ -n "${CALLER_FAILOVER}" ] && AGY_CKEY_FAILOVER="${CALLER_FAILOVER}"
-[ -n "${CALLER_COOLDOWN_SECONDS}" ] && AGY_CKEY_COOLDOWN_SECONDS="${CALLER_COOLDOWN_SECONDS}"
-[ -n "${CALLER_MAX_RETRY_WAIT}" ] && AGY_CKEY_MAX_RETRY_WAIT="${CALLER_MAX_RETRY_WAIT}"
-[ -n "${CALLER_MIN_INTERVAL_MS}" ] && AGY_CKEY_MIN_INTERVAL_MS="${CALLER_MIN_INTERVAL_MS}"
-[ -n "${CALLER_FALLBACK_MODELS}" ] && AGY_CKEY_FALLBACK_MODELS="${CALLER_FALLBACK_MODELS}"
-[ -n "${CALLER_LITE_MODEL}" ] && AGY_CKEY_LITE_MODEL="${CALLER_LITE_MODEL}"
-[ -n "${CALLER_FLASH_MODEL}" ] && AGY_CKEY_FLASH_MODEL="${CALLER_FLASH_MODEL}"
-[ -n "${CALLER_PRO_MODEL}" ] && AGY_CKEY_PRO_MODEL="${CALLER_PRO_MODEL}"
-[ -n "${CALLER_SYNC_TTL}" ] && AGY_CKEY_SYNC_TTL_SECONDS="${CALLER_SYNC_TTL}"
-[ -n "${CALLER_SYNC_TIMEOUT}" ] && AGY_CKEY_SYNC_TIMEOUT_SECONDS="${CALLER_SYNC_TIMEOUT}"
-PROXY_HOST="${AGY_CKEY_PROXY_HOST:-127.0.0.1}"
-PROXY_PORT="${AGY_CKEY_PROXY_PORT:-18789}"
-SYNC_TTL_SECONDS="${AGY_CKEY_SYNC_TTL_SECONDS:-300}"
-SYNC_TIMEOUT_SECONDS="${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-10}"
+[ -n "${CALLER_VILAO_API_KEY}" ] && VILAO_API_KEY="${CALLER_VILAO_API_KEY}"
+[ -n "${CALLER_VILAO_UPSTREAM_BASE}" ] && VILAO_UPSTREAM_BASE="${CALLER_VILAO_UPSTREAM_BASE}"
+[ -n "${CALLER_PROXY_PROTOCOL}" ] && AGY_VILAO_PROTOCOL="${CALLER_PROXY_PROTOCOL}"
+[ -n "${CALLER_PROXY_HOST}" ] && AGY_VILAO_PROXY_HOST="${CALLER_PROXY_HOST}"
+[ -n "${CALLER_PROXY_PORT}" ] && AGY_VILAO_PROXY_PORT="${CALLER_PROXY_PORT}"
+[ -n "${CALLER_MAX_CONTEXT}" ] && AGY_VILAO_MAX_CONTEXT="${CALLER_MAX_CONTEXT}"
+[ -n "${CALLER_UPSTREAM_TIMEOUT}" ] && AGY_VILAO_UPSTREAM_TIMEOUT="${CALLER_UPSTREAM_TIMEOUT}"
+[ -n "${CALLER_FAILOVER}" ] && AGY_VILAO_FAILOVER="${CALLER_FAILOVER}"
+[ -n "${CALLER_COOLDOWN_SECONDS}" ] && AGY_VILAO_COOLDOWN_SECONDS="${CALLER_COOLDOWN_SECONDS}"
+[ -n "${CALLER_MAX_RETRY_WAIT}" ] && AGY_VILAO_MAX_RETRY_WAIT="${CALLER_MAX_RETRY_WAIT}"
+[ -n "${CALLER_MIN_INTERVAL_MS}" ] && AGY_VILAO_MIN_INTERVAL_MS="${CALLER_MIN_INTERVAL_MS}"
+[ -n "${CALLER_FALLBACK_MODELS}" ] && AGY_VILAO_FALLBACK_MODELS="${CALLER_FALLBACK_MODELS}"
+[ -n "${CALLER_LITE_MODEL}" ] && AGY_VILAO_LITE_MODEL="${CALLER_LITE_MODEL}"
+[ -n "${CALLER_FLASH_MODEL}" ] && AGY_VILAO_FLASH_MODEL="${CALLER_FLASH_MODEL}"
+[ -n "${CALLER_PRO_MODEL}" ] && AGY_VILAO_PRO_MODEL="${CALLER_PRO_MODEL}"
+[ -n "${CALLER_SYNC_TTL}" ] && AGY_VILAO_SYNC_TTL_SECONDS="${CALLER_SYNC_TTL}"
+[ -n "${CALLER_SYNC_TIMEOUT}" ] && AGY_VILAO_SYNC_TIMEOUT_SECONDS="${CALLER_SYNC_TIMEOUT}"
+PROXY_HOST="${AGY_VILAO_PROXY_HOST:-${AGY_CKEY_PROXY_HOST:-127.0.0.1}}"
+PROXY_PORT="${AGY_VILAO_PROXY_PORT:-${AGY_CKEY_PROXY_PORT:-18789}}"
+SYNC_TTL_SECONDS="${AGY_VILAO_SYNC_TTL_SECONDS:-${AGY_CKEY_SYNC_TTL_SECONDS:-300}}"
+SYNC_TIMEOUT_SECONDS="${AGY_VILAO_SYNC_TIMEOUT_SECONDS:-${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-10}}"
 PROXY_URL="http://${PROXY_HOST}:${PROXY_PORT}"
-export AGY_CKEY_PROXY_HOST="${PROXY_HOST}"
-export AGY_CKEY_PROXY_PORT="${PROXY_PORT}"
-[ -n "${CKEY_API_KEY:-}" ] && export CKEY_API_KEY
-[ -n "${CKEY_UPSTREAM_BASE:-}" ] && export CKEY_UPSTREAM_BASE
-[ -n "${AGY_CKEY_PROTOCOL:-}" ] && export AGY_CKEY_PROTOCOL
-[ -n "${AGY_CKEY_MAX_CONTEXT:-}" ] && export AGY_CKEY_MAX_CONTEXT
-[ -n "${AGY_CKEY_UPSTREAM_TIMEOUT:-}" ] && export AGY_CKEY_UPSTREAM_TIMEOUT
-[ -n "${AGY_CKEY_FAILOVER:-}" ] && export AGY_CKEY_FAILOVER
-[ -n "${AGY_CKEY_COOLDOWN_SECONDS:-}" ] && export AGY_CKEY_COOLDOWN_SECONDS
-[ -n "${AGY_CKEY_MAX_RETRY_WAIT:-}" ] && export AGY_CKEY_MAX_RETRY_WAIT
-[ -n "${AGY_CKEY_MIN_INTERVAL_MS:-}" ] && export AGY_CKEY_MIN_INTERVAL_MS
-[ -n "${AGY_CKEY_FALLBACK_MODELS:-}" ] && export AGY_CKEY_FALLBACK_MODELS
-[ -n "${AGY_CKEY_LITE_MODEL:-}" ] && export AGY_CKEY_LITE_MODEL
-[ -n "${AGY_CKEY_FLASH_MODEL:-}" ] && export AGY_CKEY_FLASH_MODEL
-[ -n "${AGY_CKEY_PRO_MODEL:-}" ] && export AGY_CKEY_PRO_MODEL
-[ -n "${AGY_CKEY_SYNC_TTL_SECONDS:-}" ] && export AGY_CKEY_SYNC_TTL_SECONDS
-[ -n "${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-}" ] && export AGY_CKEY_SYNC_TIMEOUT_SECONDS
+export AGY_VILAO_PROXY_HOST="${PROXY_HOST}"
+export AGY_VILAO_PROXY_PORT="${PROXY_PORT}"
+[ -n "${VILAO_API_KEY:-}" ] && export VILAO_API_KEY
+[ -n "${VILAO_UPSTREAM_BASE:-}" ] && export VILAO_UPSTREAM_BASE
+[ -n "${AGY_VILAO_PROTOCOL:-}" ] && export AGY_VILAO_PROTOCOL
+[ -n "${AGY_VILAO_MAX_CONTEXT:-}" ] && export AGY_VILAO_MAX_CONTEXT
+[ -n "${AGY_VILAO_UPSTREAM_TIMEOUT:-}" ] && export AGY_VILAO_UPSTREAM_TIMEOUT
+[ -n "${AGY_VILAO_FAILOVER:-}" ] && export AGY_VILAO_FAILOVER
+[ -n "${AGY_VILAO_COOLDOWN_SECONDS:-}" ] && export AGY_VILAO_COOLDOWN_SECONDS
+[ -n "${AGY_VILAO_MAX_RETRY_WAIT:-}" ] && export AGY_VILAO_MAX_RETRY_WAIT
+[ -n "${AGY_VILAO_MIN_INTERVAL_MS:-}" ] && export AGY_VILAO_MIN_INTERVAL_MS
+[ -n "${AGY_VILAO_FALLBACK_MODELS:-}" ] && export AGY_VILAO_FALLBACK_MODELS
+[ -n "${AGY_VILAO_LITE_MODEL:-}" ] && export AGY_VILAO_LITE_MODEL
+[ -n "${AGY_VILAO_FLASH_MODEL:-}" ] && export AGY_VILAO_FLASH_MODEL
+[ -n "${AGY_VILAO_PRO_MODEL:-}" ] && export AGY_VILAO_PRO_MODEL
+[ -n "${AGY_VILAO_SYNC_TTL_SECONDS:-}" ] && export AGY_VILAO_SYNC_TTL_SECONDS
+[ -n "${AGY_VILAO_SYNC_TIMEOUT_SECONDS:-}" ] && export AGY_VILAO_SYNC_TIMEOUT_SECONDS
 if [ "${PROXY_PORT}" = "18789" ]; then
   PID_FILE="${CONFIG_DIR}/proxy.pid"
   LOG_FILE="${CONFIG_DIR}/proxy.log"
@@ -168,7 +164,7 @@ start_proxy() {
     sleep 0.2
     attempt=$((attempt + 1))
   done
-  echo "ERROR: agy-4gauto proxy failed to become healthy on ${PROXY_URL}" >&2
+  echo "ERROR: agy-vilao proxy failed to become healthy on ${PROXY_URL}" >&2
   return 1
 }
 stop_proxy() {
@@ -190,7 +186,7 @@ stop_proxy() {
   fi
   rm -f "${AUTOSTART_FILE}"
 }
-sync_deals() {
+sync_models() {
   "${PYTHON_BIN}" "${FILLER_SCRIPT}" --print-table --write-report "${REPORT_FILE}" "$@"
 }
 ensure_settings_fresh() {
@@ -234,7 +230,7 @@ if target in custom or any(str(v.get("label") or "") == target for v in custom.v
 print(f"gemini-api://{target}")
 PYEOF
 }
-launch_agy_ckey() {
+launch_agy_vilao() {
   require_agy_bin
   ensure_settings_ready
   mkdir -p "${SESSIONS_DIR}"
@@ -344,72 +340,73 @@ set_api_key() {
   elif [ ! -t 0 ]; then
     IFS= read -r input_key || true
   else
-    read -rs -p "Enter CKEY API key (sk-...): " input_key
+    read -rs -p "Enter Vilao API key (sk-...): " input_key
     echo ""
   fi
   input_key=$(printf '%s' "${input_key}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-  if [ -z "${input_key}" ] || [ "${input_key}" = "sk-YOUR_CKEY_API_KEY" ]; then
-    echo "ERROR: Invalid or empty CKEY API key." >&2
+  if [ -z "${input_key}" ] || [ "${input_key}" = "sk-YOUR_VILAO_API_KEY" ] || [ "${input_key}" = "sk-YOUR_CKEY_API_KEY" ]; then
+    echo "ERROR: Invalid or empty Vilao API key." >&2
     return 1
   fi
   case "${input_key}" in
     sk-*)
       ;;
     *)
-      echo "ERROR: CKEY API key must start with sk-." >&2
+      echo "ERROR: Vilao API key must start with sk-." >&2
       return 1
       ;;
   esac
   if [ "${#input_key}" -lt 10 ] || ! printf '%s' "${input_key}" | grep -qE '^[A-Za-z0-9._-]+$'; then
-    echo "ERROR: CKEY API key format is invalid." >&2
+    echo "ERROR: Vilao API key format is invalid." >&2
     return 1
   fi
-  local upstream_base="${cli_upstream:-${CALLER_CKEY_UPSTREAM_BASE:-https://4gauto.fun}}"
+  local upstream_base="${cli_upstream:-${CALLER_VILAO_UPSTREAM_BASE:-https://api.vilao.ai}}"
   upstream_base="${upstream_base%/}"
   upstream_base="${upstream_base%/v1}"
-  local proxy_host="${AGY_CKEY_PROXY_HOST:-127.0.0.1}"
-  local proxy_port="${AGY_CKEY_PROXY_PORT:-18789}"
+  local proxy_host="${AGY_VILAO_PROXY_HOST:-127.0.0.1}"
+  local proxy_port="${AGY_VILAO_PROXY_PORT:-18789}"
   (
     umask 077
     mkdir -p "${CONFIG_DIR}"
     chmod 700 "${CONFIG_DIR}"
     local temp_env="${ENV_FILE}.tmp.$$"
-    printf 'CKEY_API_KEY="%s"\nCKEY_UPSTREAM_BASE="%s"\nAGY_CKEY_PROXY_HOST="%s"\nAGY_CKEY_PROXY_PORT="%s"\n' \
+    printf 'VILAO_API_KEY="%s"\nVILAO_UPSTREAM_BASE="%s"\nAGY_VILAO_PROXY_HOST="%s"\nAGY_VILAO_PROXY_PORT="%s"\n' \
       "${input_key}" "${upstream_base}" "${proxy_host}" "${proxy_port}" >"${temp_env}"
-    [ -n "${AGY_CKEY_PROTOCOL:-}" ] && printf 'AGY_CKEY_PROTOCOL="%s"\n' "${AGY_CKEY_PROTOCOL}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_MAX_CONTEXT:-}" ] && printf 'AGY_CKEY_MAX_CONTEXT="%s"\n' "${AGY_CKEY_MAX_CONTEXT}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_UPSTREAM_TIMEOUT:-}" ] && printf 'AGY_CKEY_UPSTREAM_TIMEOUT="%s"\n' "${AGY_CKEY_UPSTREAM_TIMEOUT}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_FAILOVER:-}" ] && printf 'AGY_CKEY_FAILOVER="%s"\n' "${AGY_CKEY_FAILOVER}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_COOLDOWN_SECONDS:-}" ] && printf 'AGY_CKEY_COOLDOWN_SECONDS="%s"\n' "${AGY_CKEY_COOLDOWN_SECONDS}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_MAX_RETRY_WAIT:-}" ] && printf 'AGY_CKEY_MAX_RETRY_WAIT="%s"\n' "${AGY_CKEY_MAX_RETRY_WAIT}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_MIN_INTERVAL_MS:-}" ] && printf 'AGY_CKEY_MIN_INTERVAL_MS="%s"\n' "${AGY_CKEY_MIN_INTERVAL_MS}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_FALLBACK_MODELS:-}" ] && printf 'AGY_CKEY_FALLBACK_MODELS="%s"\n' "${AGY_CKEY_FALLBACK_MODELS}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_LITE_MODEL:-}" ] && printf 'AGY_CKEY_LITE_MODEL="%s"\n' "${AGY_CKEY_LITE_MODEL}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_FLASH_MODEL:-}" ] && printf 'AGY_CKEY_FLASH_MODEL="%s"\n' "${AGY_CKEY_FLASH_MODEL}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_PRO_MODEL:-}" ] && printf 'AGY_CKEY_PRO_MODEL="%s"\n' "${AGY_CKEY_PRO_MODEL}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_SYNC_TTL_SECONDS:-}" ] && printf 'AGY_CKEY_SYNC_TTL_SECONDS="%s"\n' "${AGY_CKEY_SYNC_TTL_SECONDS}" >>"${temp_env}"
-    [ -n "${AGY_CKEY_SYNC_TIMEOUT_SECONDS:-}" ] && printf 'AGY_CKEY_SYNC_TIMEOUT_SECONDS="%s"\n' "${AGY_CKEY_SYNC_TIMEOUT_SECONDS}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_PROTOCOL:-}" ] && printf 'AGY_VILAO_PROTOCOL="%s"\n' "${AGY_VILAO_PROTOCOL}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_MAX_CONTEXT:-}" ] && printf 'AGY_VILAO_MAX_CONTEXT="%s"\n' "${AGY_VILAO_MAX_CONTEXT}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_UPSTREAM_TIMEOUT:-}" ] && printf 'AGY_VILAO_UPSTREAM_TIMEOUT="%s"\n' "${AGY_VILAO_UPSTREAM_TIMEOUT}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_FAILOVER:-}" ] && printf 'AGY_VILAO_FAILOVER="%s"\n' "${AGY_VILAO_FAILOVER}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_COOLDOWN_SECONDS:-}" ] && printf 'AGY_VILAO_COOLDOWN_SECONDS="%s"\n' "${AGY_VILAO_COOLDOWN_SECONDS}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_MAX_RETRY_WAIT:-}" ] && printf 'AGY_VILAO_MAX_RETRY_WAIT="%s"\n' "${AGY_VILAO_MAX_RETRY_WAIT}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_MIN_INTERVAL_MS:-}" ] && printf 'AGY_VILAO_MIN_INTERVAL_MS="%s"\n' "${AGY_VILAO_MIN_INTERVAL_MS}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_FALLBACK_MODELS:-}" ] && printf 'AGY_VILAO_FALLBACK_MODELS="%s"\n' "${AGY_VILAO_FALLBACK_MODELS}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_LITE_MODEL:-}" ] && printf 'AGY_VILAO_LITE_MODEL="%s"\n' "${AGY_VILAO_LITE_MODEL}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_FLASH_MODEL:-}" ] && printf 'AGY_VILAO_FLASH_MODEL="%s"\n' "${AGY_VILAO_FLASH_MODEL}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_PRO_MODEL:-}" ] && printf 'AGY_VILAO_PRO_MODEL="%s"\n' "${AGY_VILAO_PRO_MODEL}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_SYNC_TTL_SECONDS:-}" ] && printf 'AGY_VILAO_SYNC_TTL_SECONDS="%s"\n' "${AGY_VILAO_SYNC_TTL_SECONDS}" >>"${temp_env}"
+    [ -n "${AGY_VILAO_SYNC_TIMEOUT_SECONDS:-}" ] && printf 'AGY_VILAO_SYNC_TIMEOUT_SECONDS="%s"\n' "${AGY_VILAO_SYNC_TIMEOUT_SECONDS}" >>"${temp_env}"
     chmod 600 "${temp_env}"
     mv -f "${temp_env}" "${ENV_FILE}"
   )
-  export CKEY_API_KEY="${input_key}"
-  export CKEY_UPSTREAM_BASE="${upstream_base}"
-  echo "CKEY_API_KEY saved (length: ${#input_key}, mode 600) -> ${ENV_FILE}"
+  export VILAO_API_KEY="${input_key}"
+  export VILAO_UPSTREAM_BASE="${upstream_base}"
+  echo "VILAO_API_KEY saved (length: ${#input_key}, mode 600) -> ${ENV_FILE}"
   if is_proxy_healthy; then
     if [ "$(count_remaining_sessions)" -eq 0 ]; then
       stop_proxy
       start_proxy
     else
-      echo "NOTE: Active agy-4gauto sessions are using the proxy; run 'agy-4gauto restart' once idle."
+      echo "NOTE: Active agy-vilao sessions are using the proxy; run 'agy-vilao restart' once idle."
     fi
   fi
   if [ "${run_sync}" -eq 1 ]; then
-    sync_deals
+    sync_models
   fi
 }
 show_key_status() {
-  if [ -n "${CKEY_API_KEY:-}" ] && [ "${CKEY_API_KEY}" != "sk-YOUR_CKEY_API_KEY" ]; then
-    echo "KEY_STATUS: configured (length: ${#CKEY_API_KEY}, file: ${ENV_FILE})"
+  local effective_key="${VILAO_API_KEY:-${CKEY_API_KEY:-}}"
+  if [ -n "${effective_key}" ] && [ "${effective_key}" != "sk-YOUR_VILAO_API_KEY" ] && [ "${effective_key}" != "sk-YOUR_CKEY_API_KEY" ]; then
+    echo "KEY_STATUS: configured (length: ${#effective_key}, file: ${ENV_FILE})"
   else
     echo "KEY_STATUS: missing (${ENV_FILE})"
   fi
@@ -418,18 +415,18 @@ show_key_status() {
 clear_api_key() {
   stop_proxy
   rm -f "${ENV_FILE}"
-  echo "CKEY_API_KEY cleared (${ENV_FILE})"
+  echo "VILAO_API_KEY cleared (${ENV_FILE})"
 }
 show_help() {
   cat <<'EOF'
-Usage: agy-4gauto [command | agy-flags...]
+Usage: agy-vilao [command | agy-flags...]
 Commands:
-  run               Launch agy-4gauto explicitly (same as default, includes --dangerously-skip-permissions)
-  sync | deals      Fetch 100% of /v1/models from upstream into settings.json (no filtering)
-  models            List available models in agy-4gauto
-  set-key [sk-...]  Save or update API key (chmod 600, optional --upstream https://4gauto.fun) and sync models
+  run               Launch agy-vilao explicitly (same as default, includes --dangerously-skip-permissions)
+  sync | deals      Fetch subscribed /v1/models from upstream into settings.json (no filtering)
+  models            List available models in agy-vilao
+  set-key [sk-...]  Save or update API key (chmod 600, optional --upstream https://api.vilao.ai) and sync models
   key-status        Show API key configuration status, proxy status, and model count
-  clear-key         Stop proxy and remove saved CKEY_API_KEY env file
+  clear-key         Stop proxy and remove saved VILAO_API_KEY env file
   start             Start local normalization proxy in background
   stop              Stop background proxy
   restart           Restart background proxy
@@ -438,14 +435,14 @@ Commands:
   logs              Show recent proxy log lines
   help              Show this help
 Default (no command or agy flags):
-  Auto-sync 100% /v1/models from upstream (default https://4gauto.fun), resolve --model <id> to custom gemini-api:// automatically, auto --dangerously-skip-permissions, and local Gemini/OpenAI proxy.
+  Auto-sync /v1/models from upstream (default https://api.vilao.ai), resolve --model <id> to custom gemini-api:// automatically, auto --dangerously-skip-permissions, and local Gemini/OpenAI proxy.
 EOF
 }
 cmd="${1:-}"
 case "${cmd}" in
   sync|deals)
     shift
-    sync_deals "$@"
+    sync_models "$@"
     ;;
   models)
     require_agy_bin
@@ -455,17 +452,17 @@ case "${cmd}" in
   start)
     rm -f "${AUTOSTART_FILE}"
     start_proxy
-    echo "agy-4gauto proxy started at ${PROXY_URL}"
+    echo "agy-vilao proxy started at ${PROXY_URL}"
     ;;
   stop)
     stop_proxy
-    echo "agy-4gauto proxy stopped"
+    echo "agy-vilao proxy stopped"
     ;;
   restart)
     rm -f "${AUTOSTART_FILE}"
     stop_proxy
     start_proxy
-    echo "agy-4gauto proxy restarted at ${PROXY_URL}"
+    echo "agy-vilao proxy restarted at ${PROXY_URL}"
     ;;
   status)
     show_status
@@ -477,7 +474,7 @@ case "${cmd}" in
       echo "No proxy log at ${LOG_FILE}"
     fi
     ;;
-  set-key|api-key|ckey-api)
+  set-key|api-key|vilao-api)
     shift
     set_api_key "$@"
     ;;
@@ -493,12 +490,12 @@ case "${cmd}" in
     ;;
   run)
     shift
-    launch_agy_ckey "$@"
+    launch_agy_vilao "$@"
     ;;
-  help|--help-ckey)
+  help|--help-vilao)
     show_help
     ;;
   *)
-    launch_agy_ckey "$@"
+    launch_agy_vilao "$@"
     ;;
 esac

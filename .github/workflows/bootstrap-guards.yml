@@ -1,0 +1,110 @@
+name: bootstrap-guards
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    name: Bootstrap and line endings
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+      - name: Show the tool versions used for the proof
+        run: |
+          git --version
+          bash --version | head -n 1
+      - name: Assert every POSIX file is stored with LF and has zero CR bytes
+        run: |
+          failures=0
+          for target_file in scripts/agy-vilao scripts/agy_vilao_ctl.sh scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py tests/test_bootstrap.sh; do
+            if [ ! -f "${target_file}" ]; then
+              echo "MISSING ${target_file}"
+              failures=$((failures + 1))
+              continue
+            fi
+            carriage_return_count=$(tr -cd '\r' < "${target_file}" | wc -c)
+            echo "${target_file} CR=${carriage_return_count}"
+            if [ "${carriage_return_count}" -ne 0 ]; then
+              echo "FAIL ${target_file} contains ${carriage_return_count} CR bytes"
+              failures=$((failures + 1))
+            fi
+          done
+          if [ "${failures}" -ne 0 ]; then
+            exit 1
+          fi
+          echo "LINE_ENDINGS_OK"
+      - name: Assert every shell script parses
+        run: |
+          bash -n scripts/agy-vilao
+          bash -n scripts/agy_vilao_ctl.sh
+          bash -n tests/test_bootstrap.sh
+          python3 -m py_compile scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py
+          echo "SYNTAX_OK"
+      - name: Assert the wrapper runs without the agy binary present
+        run: |
+          wrapper_output=$(scripts/agy-vilao help 2>&1 || true)
+          printf '%s\n' "${wrapper_output}"
+          if ! printf '%s' "${wrapper_output}" | grep -q "Usage: agy-vilao"; then
+            echo "FAIL the wrapper does not print its usage banner without agy installed"
+            exit 1
+          fi
+          echo "AGY_INDEPENDENT_HELP_OK"
+      - name: Run the shipped bootstrap test in an isolated HOME
+        run: |
+          bash tests/test_bootstrap.sh
+      - name: Refuse a CRLF copy so the guard above is proven able to fail
+        run: |
+          mkdir -p "${RUNNER_TEMP}/negative"
+          sed 's/$/\r/' scripts/agy-vilao > "${RUNNER_TEMP}/negative/agy-vilao.crlf"
+          carriage_return_count=$(tr -cd '\r' < "${RUNNER_TEMP}/negative/agy-vilao.crlf" | wc -c)
+          line_feed_count=$(tr -cd '\n' < "${RUNNER_TEMP}/negative/agy-vilao.crlf" | wc -c)
+          echo "negative_control_cr=${carriage_return_count} lf=${line_feed_count}"
+          if [ "${carriage_return_count}" -eq 0 ]; then
+            echo "FAIL the negative control was not converted to CRLF, so the control proves nothing"
+            exit 1
+          fi
+          if bash -n "${RUNNER_TEMP}/negative/agy-vilao.crlf" 2>"${RUNNER_TEMP}/negative/error.txt"; then
+            echo "FAIL the syntax check accepted a CRLF file, so the guard cannot detect this defect"
+            exit 1
+          fi
+          echo "NEGATIVE_CONTROL_OK the CRLF copy is rejected"
+          head -n 2 "${RUNNER_TEMP}/negative/error.txt"
+      - name: Assert the documented install targets all exist
+        run: |
+          missing=0
+          for required_file in AGENTS.md ANTIGRAVITY_SETUP.md AGY_VILAO_PROXY.md MEMORY_TEMPLATE.md skills/vilao-api/SKILL.md scripts/agy-vilao scripts/agy-vilao.ps1 scripts/agy-vilao.cmd scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py scripts/agy_vilao_ctl.sh; do
+            if [ -f "${required_file}" ]; then
+              echo "OK ${required_file}"
+            else
+              echo "MISSING ${required_file}"
+              missing=$((missing + 1))
+            fi
+          done
+          if [ "${missing}" -ne 0 ]; then
+            echo "FAIL ${missing} documented source files are missing"
+            exit 1
+          fi
+          echo "PREFLIGHT_PATHS_OK"
+      - name: Assert the root rules stay under the loader limit
+        run: |
+          agents_bytes=$(wc -c < AGENTS.md)
+          echo "AGENTS.md ${agents_bytes} bytes"
+          if [ "${agents_bytes}" -gt 24000 ]; then
+            echo "FAIL AGENTS.md is ${agents_bytes} bytes, over the 24000 byte loader limit"
+            exit 1
+          fi
+      - name: Refuse stale 4gauto or agy-ckey references outside legacy cleanup guards
+        run: |
+          stale_count=$(grep -rnE "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto" --include="*.md" --include="*.ps1" --include="*.cmd" --include="*.py" --include="*.sh" . | grep -vE "config/skills/(ckey-api|4gauto-api)|AGY_4GAUTO_PROXY\.md|AGY_CKEY_PROXY\.md|skills/4gauto-api" | wc -l)
+          echo "stale_provider_references=${stale_count}"
+          if [ "${stale_count}" -ne 0 ]; then
+            echo "FAIL a stale provider reference remains outside documented legacy cleanup"
+            grep -rnE "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto" --include="*.md" --include="*.ps1" --include="*.cmd" --include="*.py" --include="*.sh" . | grep -vE "config/skills/(ckey-api|4gauto-api)|AGY_4GAUTO_PROXY\.md|AGY_CKEY_PROXY\.md|skills/4gauto-api"
+            exit 1
+          fi
