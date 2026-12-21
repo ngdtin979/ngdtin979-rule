@@ -35,7 +35,7 @@ AGY_CKEY_PROXY_PORT="18789"
 
 ## 3. Cac Tep Thuc thi (Nguon chuan tai `~/.config/ngdtin979-rule/scripts/`)
 
-- `~/.local/share/agy-4gauto-proxy/fourgauto_models_filler.py`: Dong bo 100% danh sach tu `<CKEY_UPSTREAM_BASE>/v1/models` vao `~/.config/agy-4gauto-proxy/settings.json` (khong loc, khong orchestrator, giu nguyen ten model goc).
+- `~/.local/share/agy-4gauto-proxy/fourgauto_models_filler.py`: Dong bo toan bo danh sach ma `<CKEY_UPSTREAM_BASE>/v1/models` tra ve vao `~/.config/agy-4gauto-proxy/settings.json` (khong loc, khong orchestrator, giu nguyen ten model goc; so luong do upstream quyet dinh).
 - `~/.local/share/agy-4gauto-proxy/agy_4gauto_proxy.py`: Proxy HTTP/1.1 chunked SSE chay tren `127.0.0.1:18789`, ho tro ca OpenAI `/v1/chat/completions` lan Gemini `/v1beta/models/...`.
 - `~/.local/bin/agy-4gauto`: Wrapper di dong tu dong sync `/v1/models`, tu dong resolve `--model` sang `gemini-api://`, mac dinh them `--dangerously-skip-permissions`, va tu dong bat/tat proxy noi bo.
 - `/sdcard/ngdtin979-rule/agy_4gauto_ctl.sh`: Script dieu khien dung chung cho ca Termux goc lan Ubuntu PRoot.
