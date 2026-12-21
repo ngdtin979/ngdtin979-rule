@@ -47,4 +47,4 @@ Lưu ý cấu hình thực tế:
 Antigravity CLI (`agy 1.6.1`) co the dung API key `4gauto.fun` qua proxy dich giao thuc noi bo `127.0.0.1:18789` (`AGY_4GAUTO_PROXY.md`) ma khong lam mat dang nhap Google Account goc:
 - Giu nguyen `~/.gemini/antigravity-cli/settings.json` cho tai khoan Google.
 - Dung lenh `agy-4gauto` (cau hinh tach biet tai `~/.config/agy-4gauto-proxy/settings.json`, key luu `chmod 600` tai `~/.config/agy-4gauto-proxy/env` qua `/4gauto-api <sk-...>` hoac `agy-4gauto set-key`).
-- Chay `agy-4gauto sync` de nap 100% danh sach model tu `<CKEY_UPSTREAM_BASE>/v1/models` vao `agy-4gauto`.
+- Chay `agy-4gauto sync` de dong bo toan bo danh sach model ma `<CKEY_UPSTREAM_BASE>/v1/models` tra ve vao `agy-4gauto` (khong loc, nhung so luong do upstream quyet dinh; kiem chung bang `MODELS_COUNT` trong `agy-4gauto key-status`, khong dung `agy-4gauto models` vi lenh do luon tron them danh muc model tich hop cua `agy`).
