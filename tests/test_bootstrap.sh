@@ -118,6 +118,12 @@ if printf '%s' "${HELP_OUTPUT}" | grep -q "clear-key"; then
 else
   fail "agy-4gauto help does not list clear-key"
 fi
+echo "--- help and key-status must work even with no agy binary on the machine ---"
+if printf '%s' "${HELP_OUTPUT}" | grep -q "agy binary not found"; then
+  fail "agy-4gauto help demanded the agy binary before printing usage"
+else
+  pass "agy-4gauto help does not require the agy binary"
+fi
 echo "--- key-status must be the falsifiable sync gate, not a model line count ---"
 mkdir -p "${HOME}/.config/agy-4gauto-proxy"
 printf '%s\n' '{"model":"claude-fable-5-2","customModelsConfig":{"customModels":{"claude-fable-5-2":{"label":"claude-fable-5-2","modelName":"gemini-api://claude-fable-5-2"},"claude-opus-5-5":{"label":"claude-opus-5-5","modelName":"gemini-api://claude-opus-5-5"}}}}' > "${HOME}/.config/agy-4gauto-proxy/settings.json"

@@ -34,10 +34,13 @@ fi
 if [ -z "${AGY_BIN:-}" ] && [ -x "${HOME}/.local/bin/agy" ]; then
   AGY_BIN="${HOME}/.local/bin/agy"
 fi
-if [ -z "${AGY_BIN:-}" ]; then
-  echo "ERROR: agy binary not found in PATH or ${HOME}/.local/bin/agy" >&2
-  exit 1
-fi
+require_agy_bin() {
+  if [ -z "${AGY_BIN:-}" ] ; then
+    echo "ERROR: agy binary not found in PATH or ${HOME}/.local/bin/agy" >&2
+    return 1
+  fi
+  return 0
+}
 if [ -d "/sdcard/ngdtin979-rule" ]; then
   REPORT_FILE="/sdcard/ngdtin979-rule/CKEY_SURVEY.md"
 else
@@ -232,6 +235,7 @@ print(f"gemini-api://{target}")
 PYEOF
 }
 launch_agy_ckey() {
+  require_agy_bin
   ensure_settings_ready
   mkdir -p "${SESSIONS_DIR}"
   echo "$$" >"${SESSIONS_DIR}/$$.pid"
@@ -444,6 +448,7 @@ case "${cmd}" in
     sync_deals "$@"
     ;;
   models)
+    require_agy_bin
     ensure_settings_fresh
     GEMINI_API_KEY="proxy-managed" GOOGLE_GEMINI_BASE_URL="${PROXY_URL}" "${AGY_BIN}" --no-server --settings "${SETTINGS_FILE}" models
     ;;
