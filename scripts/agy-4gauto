@@ -6,16 +6,41 @@ ENV_FILE="${CONFIG_DIR}/env"
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
 FILLER_SCRIPT="${SHARE_DIR}/fourgauto_models_filler.py"
 PROXY_SCRIPT="${SHARE_DIR}/agy_4gauto_proxy.py"
+resolve_python_interpreter() {
+  local candidate
+  for candidate in python3 python py ; do
+    if ! command -v "${candidate}" >/dev/null 2>&1 ; then
+      continue
+    fi
+    if "${candidate}" -c 'import sys; raise SystemExit(0 if sys.version_info[0] == 3 else 1)' >/dev/null 2>&1 ; then
+      echo "${candidate}"
+      return 0
+    fi
+  done
+  return 1
+}
+PYTHON_BIN="${AGY_4GAUTO_PYTHON_BIN:-}"
+if [ -z "${PYTHON_BIN}" ] ; then
+  PYTHON_BIN=$(resolve_python_interpreter || true)
+fi
+if [ -z "${PYTHON_BIN}" ] ; then
+  echo "ERROR: no working Python 3 interpreter found. Install Python 3, or set AGY_4GAUTO_PYTHON_BIN to its path." >&2
+  echo "NOTE: on Windows the Microsoft Store python3 alias is a stub that exits 49; install real Python 3 and use the .ps1 wrapper instead of this script." >&2
+  exit 1
+fi
 if [ -z "${AGY_BIN:-}" ]; then
   AGY_BIN=$(command -v agy 2>/dev/null || true)
 fi
 if [ -z "${AGY_BIN:-}" ] && [ -x "${HOME}/.local/bin/agy" ]; then
   AGY_BIN="${HOME}/.local/bin/agy"
 fi
-if [ -z "${AGY_BIN:-}" ]; then
-  echo "ERROR: agy binary not found in PATH or ${HOME}/.local/bin/agy" >&2
-  exit 1
-fi
+require_agy_bin() {
+  if [ -z "${AGY_BIN:-}" ] ; then
+    echo "ERROR: agy binary not found in PATH or ${HOME}/.local/bin/agy" >&2
+    return 1
+  fi
+  return 0
+}
 if [ -d "/sdcard/ngdtin979-rule" ]; then
   REPORT_FILE="/sdcard/ngdtin979-rule/CKEY_SURVEY.md"
 else
@@ -132,7 +157,7 @@ start_proxy() {
   if is_proxy_healthy; then
     return 0
   fi
-  nohup python3 "${PROXY_SCRIPT}" >"${LOG_FILE}" 2>&1 </dev/null &
+  nohup "${PYTHON_BIN}" "${PROXY_SCRIPT}" >"${LOG_FILE}" 2>&1 </dev/null &
   local pid=$!
   echo "${pid}" >"${PID_FILE}"
   local attempt=0
@@ -166,23 +191,23 @@ stop_proxy() {
   rm -f "${AUTOSTART_FILE}"
 }
 sync_deals() {
-  python3 "${FILLER_SCRIPT}" --print-table --write-report "${REPORT_FILE}" "$@"
+  "${PYTHON_BIN}" "${FILLER_SCRIPT}" --print-table --write-report "${REPORT_FILE}" "$@"
 }
 ensure_settings_fresh() {
-  python3 "${FILLER_SCRIPT}" --refresh-if-stale "${SYNC_TTL_SECONDS}" --fast-sync
+  "${PYTHON_BIN}" "${FILLER_SCRIPT}" --refresh-if-stale "${SYNC_TTL_SECONDS}" --fast-sync
 }
 ensure_settings_ready() {
   if [ ! -f "${SETTINGS_FILE}" ]; then
-    python3 "${FILLER_SCRIPT}" --refresh-if-stale "${SYNC_TTL_SECONDS}" --fast-sync
+    "${PYTHON_BIN}" "${FILLER_SCRIPT}" --refresh-if-stale "${SYNC_TTL_SECONDS}" --fast-sync
   elif command -v timeout >/dev/null 2>&1; then
-    timeout "${SYNC_TIMEOUT_SECONDS}" python3 "${FILLER_SCRIPT}" --refresh-if-stale "${SYNC_TTL_SECONDS}" --fast-sync >/dev/null 2>&1 || true
+    timeout "${SYNC_TIMEOUT_SECONDS}" "${PYTHON_BIN}" "${FILLER_SCRIPT}" --refresh-if-stale "${SYNC_TTL_SECONDS}" --fast-sync >/dev/null 2>&1 || true
   else
-    python3 "${FILLER_SCRIPT}" --refresh-if-stale "${SYNC_TTL_SECONDS}" --fast-sync >/dev/null 2>&1 || true
+    "${PYTHON_BIN}" "${FILLER_SCRIPT}" --refresh-if-stale "${SYNC_TTL_SECONDS}" --fast-sync >/dev/null 2>&1 || true
   fi
 }
 resolve_launch_model_args() {
   local raw_model="$1"
-  python3 - "$SETTINGS_FILE" "$raw_model" <<'PYEOF'
+  "${PYTHON_BIN}" - "$SETTINGS_FILE" "$raw_model" <<'PYEOF'
 import json, re, sys
 settings_path, raw = sys.argv[1], sys.argv[2]
 custom = {}
@@ -210,6 +235,7 @@ print(f"gemini-api://{target}")
 PYEOF
 }
 launch_agy_ckey() {
+  require_agy_bin
   ensure_settings_ready
   mkdir -p "${SESSIONS_DIR}"
   echo "$$" >"${SESSIONS_DIR}/$$.pid"
@@ -280,7 +306,7 @@ show_status() {
   echo "ACTIVE_SESSIONS: $(count_remaining_sessions)"
   if [ -f "${SETTINGS_FILE}" ]; then
     echo "SETTINGS: ${SETTINGS_FILE}"
-    python3 -c 'import json, sys; d=json.load(open(sys.argv[1])); print("DEFAULT_MODEL:", d.get("model", "")); print("MODELS_COUNT:", len(d.get("customModelsConfig", {}).get("customModels", {})))' "${SETTINGS_FILE}"
+    "${PYTHON_BIN}" -c 'import json, sys; d=json.load(open(sys.argv[1])); print("DEFAULT_MODEL:", d.get("model", "")); print("MODELS_COUNT:", len(d.get("customModelsConfig", {}).get("customModels", {})))' "${SETTINGS_FILE}"
   else
     echo "SETTINGS: missing (${SETTINGS_FILE})"
   fi
@@ -422,6 +448,7 @@ case "${cmd}" in
     sync_deals "$@"
     ;;
   models)
+    require_agy_bin
     ensure_settings_fresh
     GEMINI_API_KEY="proxy-managed" GOOGLE_GEMINI_BASE_URL="${PROXY_URL}" "${AGY_BIN}" --no-server --settings "${SETTINGS_FILE}" models
     ;;

@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+scripts/agy-4gauto text eol=lf
+scripts/agy_4gauto_ctl.sh text eol=lf
