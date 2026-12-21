@@ -2,16 +2,14 @@ param(
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$ArgsList
 )
-
 $ErrorActionPreference = "Stop"
-
 $ConfigDir = Join-Path $env:USERPROFILE ".config\agy-4gauto-proxy"
 $ShareDir = Join-Path $env:USERPROFILE ".local\share\agy-4gauto-proxy"
 $EnvFile = Join-Path $ConfigDir "env"
 $SettingsFile = Join-Path $ConfigDir "settings.json"
 $FillerScript = Join-Path $ShareDir "fourgauto_models_filler.py"
 $ProxyScript = Join-Path $ShareDir "agy_4gauto_proxy.py"
-
+$ReportFile = Join-Path $ConfigDir "CKEY_SURVEY.md"
 function Find-Python {
     $candidates = @(
         (Get-Command python -ErrorAction SilentlyContinue | Where-Object { $_.Source -notmatch "WindowsApps" } | Select-Object -First 1 -ExpandProperty Source),
@@ -19,202 +17,455 @@ function Find-Python {
         "C:\Program Files\Python312\python.exe",
         "C:\Program Files\Python311\python.exe"
     )
-    foreach ($c in $candidates) {
-        if ($c -and (Test-Path $c)) { return $c }
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) {
+            return $candidate
+        }
     }
     throw "ERROR: Python 3 not found. Install Python 3 and retry."
 }
-
 function Find-Agy {
-    if ($env:AGY_BIN -and (Test-Path $env:AGY_BIN)) { return $env:AGY_BIN }
-    $cmd = Get-Command agy -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
-    if ($cmd) { return $cmd }
+    if ($env:AGY_BIN -and (Test-Path $env:AGY_BIN)) {
+        return $env:AGY_BIN
+    }
+    $command = Get-Command agy -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+    if ($command) {
+        return $command
+    }
     $fallback = Join-Path $env:LocalAppData "agy\bin\agy.exe"
-    if (Test-Path $fallback) { return $fallback }
+    if (Test-Path $fallback) {
+        return $fallback
+    }
     throw "ERROR: agy.exe not found in PATH or $fallback"
 }
-
 function Load-EnvFile {
     if (Test-Path $EnvFile) {
-        Get-Content $EnvFile | ForEach-Object {
-            if ($_ -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
-                $k = $matches[1]
-                $v = $matches[2].Trim().Trim('"').Trim("'")
-                if (-not [Environment]::GetEnvironmentVariable($k, "Process")) {
-                    [Environment]::SetEnvironmentVariable($k, $v, "Process")
+        Get-Content $EnvFile -Encoding UTF8 | ForEach-Object {
+            $cleaned = $_ -replace "^\uFEFF", ""
+            if ($cleaned -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+                $keyName = $matches[1]
+                $rawValue = $matches[2].Trim()
+                if ($rawValue.Length -ge 2 -and (($rawValue.StartsWith('"') -and $rawValue.EndsWith('"')) -or ($rawValue.StartsWith("'") -and $rawValue.EndsWith("'")))) {
+                    $rawValue = $rawValue.Substring(1, $rawValue.Length - 2)
+                }
+                if (-not [Environment]::GetEnvironmentVariable($keyName, "Process")) {
+                    [Environment]::SetEnvironmentVariable($keyName, $rawValue, "Process")
                 }
             }
         }
     }
 }
-
 Load-EnvFile
-
 $ProxyHost = if ($env:AGY_CKEY_PROXY_HOST) { $env:AGY_CKEY_PROXY_HOST } else { "127.0.0.1" }
 $ProxyPort = if ($env:AGY_CKEY_PROXY_PORT) { $env:AGY_CKEY_PROXY_PORT } else { "18789" }
+$SyncTtlSeconds = if ($env:AGY_CKEY_SYNC_TTL_SECONDS) { $env:AGY_CKEY_SYNC_TTL_SECONDS } else { "300" }
 $ProxyUrl = "http://${ProxyHost}:${ProxyPort}"
-$PidFile = if ($ProxyPort -eq "18789") { Join-Path $ConfigDir "proxy.pid" } else { Join-Path $ConfigDir "proxy-${ProxyPort}.pid" }
-$LogFile = if ($ProxyPort -eq "18789") { Join-Path $ConfigDir "proxy.log" } else { Join-Path $ConfigDir "proxy-${ProxyPort}.log" }
-
+[Environment]::SetEnvironmentVariable("AGY_CKEY_PROXY_HOST", $ProxyHost, "Process")
+[Environment]::SetEnvironmentVariable("AGY_CKEY_PROXY_PORT", $ProxyPort, "Process")
+if ($ProxyPort -eq "18789") {
+    $PidFile = Join-Path $ConfigDir "proxy.pid"
+    $LogFile = Join-Path $ConfigDir "proxy.log"
+    $AutostartFile = Join-Path $ConfigDir "proxy.autostart"
+    $SessionsDir = Join-Path $ConfigDir "sessions"
+} else {
+    $PidFile = Join-Path $ConfigDir "proxy-${ProxyPort}.pid"
+    $LogFile = Join-Path $ConfigDir "proxy-${ProxyPort}.log"
+    $AutostartFile = Join-Path $ConfigDir "proxy-${ProxyPort}.autostart"
+    $SessionsDir = Join-Path $ConfigDir "sessions-${ProxyPort}"
+}
 function Test-ProxyHealth {
     try {
-        $resp = Invoke-WebRequest -Uri "$ProxyUrl/health" -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
-        return $resp.StatusCode -eq 200
+        $response = Invoke-WebRequest -Uri "$ProxyUrl/health" -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
+        return $response.StatusCode -eq 200
     } catch {
         return $false
     }
 }
-
+function Get-RemainingSessionCount {
+    $count = 0
+    if (Test-Path $SessionsDir) {
+        Get-ChildItem -Path $SessionsDir -Filter "*.pid" -ErrorAction SilentlyContinue | ForEach-Object {
+            $leasePidText = (Get-Content $_.FullName -ErrorAction SilentlyContinue | Select-Object -First 1)
+            if ($leasePidText -and ($leasePidText.Trim() -match '^\d+$')) {
+                $leasePid = [int]$leasePidText.Trim()
+                $proc = Get-Process -Id $leasePid -ErrorAction SilentlyContinue
+                if ($proc) {
+                    $count++
+                } else {
+                    Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue
+                }
+            } else {
+                Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    return $count
+}
 function Start-Proxy {
+    New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
     if (Test-ProxyHealth) {
-        Write-Host "Proxy already running at $ProxyUrl"
         return
     }
-    New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
-    $py = Find-Python
-    $proc = Start-Process -FilePath $py -ArgumentList @($ProxyScript) -RedirectStandardOutput $LogFile -RedirectStandardError "$LogFile.err" -WindowStyle Hidden -PassThru
-    Set-Content -Path $PidFile -Value $proc.Id -Encoding ASCII
-    for ($i = 0; $i -lt 20; $i++) {
-        Start-Sleep -Milliseconds 250
+    $pythonBin = Find-Python
+    $process = Start-Process -FilePath $pythonBin -ArgumentList @($ProxyScript) -RedirectStandardOutput $LogFile -RedirectStandardError "$LogFile.err" -WindowStyle Hidden -PassThru
+    [System.IO.File]::WriteAllText($PidFile, "$($process.Id)", [System.Text.Encoding]::ASCII)
+    for ($attempt = 0; $attempt -lt 25; $attempt++) {
+        Start-Sleep -Milliseconds 200
         if (Test-ProxyHealth) {
-            Write-Host "Proxy started at $ProxyUrl (PID $($proc.Id))"
             return
         }
     }
-    throw "ERROR: Proxy failed to start. Check $LogFile and $LogFile.err"
+    throw "ERROR: agy-4gauto proxy failed to become healthy on $ProxyUrl. Check $LogFile and $LogFile.err"
 }
-
 function Stop-Proxy {
     if (Test-Path $PidFile) {
-        $pidVal = (Get-Content $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1).Trim()
-        if ($pidVal -match '^\d+$') {
-            Stop-Process -Id ([int]$pidVal) -Force -ErrorAction SilentlyContinue
+        $pidText = (Get-Content $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+        if ($pidText -and ($pidText.Trim() -match '^\d+$')) {
+            Stop-Process -Id ([int]$pidText.Trim()) -Force -ErrorAction SilentlyContinue
         }
         Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
     }
-    Write-Host "Proxy stopped."
+    Remove-Item $AutostartFile -Force -ErrorAction SilentlyContinue
 }
-
-$cmdName = if ($ArgsList -and $ArgsList.Count -gt 0) { $ArgsList[0] } else { "" }
-
-switch ($cmdName) {
-    "help" {
-        Write-Host @"
-agy-4gauto (Windows PowerShell wrapper)
-Usage:
-  agy-4gauto [agy args...]         Start proxy (if needed) and launch agy
-  agy-4gauto set-key [--upstream U] Save CKEY_API_KEY to $EnvFile
-  agy-4gauto key-status            Show API key and upstream status
-  agy-4gauto clear-key             Remove saved API key
-  agy-4gauto sync                  Sync /v1/models into settings.json
-  agy-4gauto models                List synced models
-  agy-4gauto start|stop|status     Manage local proxy ($ProxyUrl)
-  agy-4gauto stats                 Show proxy /stats
-"@
-        exit 0
+function Invoke-SyncDeals {
+    param([string[]]$ExtraArgs)
+    $pythonBin = Find-Python
+    $syncArgs = @($FillerScript, "--print-table", "--write-report", $ReportFile)
+    if ($ExtraArgs) {
+        $syncArgs += $ExtraArgs
     }
-    "key-status" {
-        $hasKey = [bool]$env:CKEY_API_KEY
-        $upstream = if ($env:CKEY_UPSTREAM_BASE) { $env:CKEY_UPSTREAM_BASE } else { "https://4gauto.fun" }
-        Write-Host "Key configured: $hasKey"
-        Write-Host "Upstream: $upstream"
-        Write-Host "Env file: $EnvFile"
-        exit 0
-    }
-    "clear-key" {
-        if (Test-Path $EnvFile) { Remove-Item $EnvFile -Force }
-        Write-Host "Removed $EnvFile"
-        exit 0
-    }
-    "set-key" {
-        $upstream = if ($env:CKEY_UPSTREAM_BASE) { $env:CKEY_UPSTREAM_BASE } else { "https://4gauto.fun" }
-        $noSync = $false
-        for ($i = 1; $i -lt $ArgsList.Count; $i++) {
-            if ($ArgsList[$i] -eq "--upstream" -and ($i + 1) -lt $ArgsList.Count) {
-                $upstream = $ArgsList[$i + 1]; $i++
-            } elseif ($ArgsList[$i] -eq "--no-sync") {
-                $noSync = $true
-            }
-        }
-        $key = $null
-        if ([Console]::IsInputRedirected) {
-            $key = ([Console]::In.ReadToEnd()).Trim()
-        } else {
-            $sec = Read-Host "Enter CKEY_API_KEY (sk-...)" -AsSecureString
-            $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
-            $key = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr).Trim()
-        }
-        if (-not $key) { throw "ERROR: Empty API key." }
-        New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
-        @(
-            "CKEY_API_KEY=`"$key`""
-            "CKEY_UPSTREAM_BASE=`"$upstream`""
-            "AGY_CKEY_PROXY_HOST=`"$ProxyHost`""
-            "AGY_CKEY_PROXY_PORT=`"$ProxyPort`""
-        ) | Set-Content -Path $EnvFile -Encoding UTF8
-        [Environment]::SetEnvironmentVariable("CKEY_API_KEY", $key, "Process")
-        [Environment]::SetEnvironmentVariable("CKEY_UPSTREAM_BASE", $upstream, "Process")
-        Write-Host "Saved API key to $EnvFile"
-        if (-not $noSync) {
-            $py = Find-Python
-            & $py $FillerScript
-        }
-        exit 0
-    }
-    "sync" {
-        $py = Find-Python
-        & $py $FillerScript
+    & $pythonBin @syncArgs
+    if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }
-    "models" {
-        if (-not (Test-Path $SettingsFile)) { throw "ERROR: $SettingsFile not found. Run 'agy-4gauto sync' first." }
-        $json = Get-Content $SettingsFile -Raw | ConvertFrom-Json
-        $json.customModelsConfig.models | ForEach-Object { $_.label }
+}
+function Ensure-SettingsFresh {
+    $pythonBin = Find-Python
+    & $pythonBin $FillerScript --refresh-if-stale $SyncTtlSeconds --fast-sync
+    if ($LASTEXITCODE -ne 0) {
+        exit $LASTEXITCODE
+    }
+}
+function Ensure-SettingsReady {
+    $pythonBin = Find-Python
+    if (-not (Test-Path $SettingsFile)) {
+        & $pythonBin $FillerScript --refresh-if-stale $SyncTtlSeconds --fast-sync
+        if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+        }
+    } else {
+        try {
+            & $pythonBin $FillerScript --refresh-if-stale $SyncTtlSeconds --fast-sync *> $null
+        } catch {
+        }
+    }
+}
+function Resolve-LaunchModel {
+    param([string]$RawModel)
+    $custom = @{}
+    $defaultModel = ""
+    if (Test-Path $SettingsFile) {
+        try {
+            $data = Get-Content $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($data.customModelsConfig -and $data.customModelsConfig.customModels) {
+                $data.customModelsConfig.customModels.PSObject.Properties | ForEach-Object {
+                    $custom[$_.Name] = $_.Value
+                }
+            }
+            if ($data.model) {
+                $defaultModel = ([string]$data.model).Trim()
+            }
+        } catch {
+        }
+    }
+    $target = if ($RawModel) { $RawModel } else { $defaultModel }
+    if (-not $target) {
+        return ""
+    }
+    if ($target -match '^(gemini-api://|blade:|evergreen:|beyond-api://)') {
+        return $target
+    }
+    if ($target -match '^gemini-[0-9].*-(low|medium|high|xhigh)$') {
+        return $target
+    }
+    if ($custom.ContainsKey($target)) {
+        return $target
+    }
+    foreach ($entry in $custom.Values) {
+        if ($entry -and ([string]$entry.label) -eq $target) {
+            return $target
+        }
+    }
+    return "gemini-api://$target"
+}
+function Show-Status {
+    if (Test-ProxyHealth) {
+        Write-Host "PROXY: running at $ProxyUrl"
+        try {
+            Write-Host ((Invoke-WebRequest -Uri "$ProxyUrl/health" -TimeoutSec 2 -UseBasicParsing).Content)
+        } catch {
+        }
+    } else {
+        Write-Host "PROXY: stopped"
+    }
+    Write-Host "ACTIVE_SESSIONS: $(Get-RemainingSessionCount)"
+    if (Test-Path $SettingsFile) {
+        Write-Host "SETTINGS: $SettingsFile"
+        try {
+            $data = Get-Content $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $modelCount = if ($data.customModelsConfig -and $data.customModelsConfig.customModels) { ($data.customModelsConfig.customModels.PSObject.Properties | Measure-Object).Count } else { 0 }
+            Write-Host "DEFAULT_MODEL: $($data.model)"
+            Write-Host "MODELS_COUNT: $modelCount"
+        } catch {
+        }
+    } else {
+        Write-Host "SETTINGS: missing ($SettingsFile)"
+    }
+}
+function Set-ApiKey {
+    param([string[]]$SubArgs)
+    $runSync = $true
+    $positionalKey = ""
+    $cliUpstream = ""
+    for ($i = 0; $i -lt $SubArgs.Count; $i++) {
+        $arg = $SubArgs[$i]
+        if ($arg -eq "--no-sync") {
+            $runSync = $false
+        } elseif ($arg -eq "--upstream" -and ($i + 1) -lt $SubArgs.Count) {
+            $cliUpstream = $SubArgs[$i + 1]
+            $i++
+        } elseif ($arg.StartsWith("--upstream=")) {
+            $cliUpstream = $arg.Substring(11)
+        } elseif (-not $positionalKey) {
+            $positionalKey = $arg
+        }
+    }
+    $inputKey = ""
+    if ($positionalKey) {
+        $inputKey = $positionalKey
+    } elseif ([Console]::IsInputRedirected) {
+        $inputKey = [Console]::In.ReadToEnd()
+    } else {
+        $secureInput = Read-Host "Enter CKEY API key (sk-...)" -AsSecureString
+        $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureInput)
+        try {
+            $inputKey = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
+        } finally {
+            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+        }
+    }
+    $inputKey = ($inputKey -replace '[\r\n]', '').Trim()
+    if (-not $inputKey -or $inputKey -eq "sk-YOUR_CKEY_API_KEY") {
+        throw "ERROR: Invalid or empty CKEY API key."
+    }
+    if (-not $inputKey.StartsWith("sk-")) {
+        throw "ERROR: CKEY API key must start with sk-."
+    }
+    if ($inputKey.Length -lt 10 -or $inputKey -notmatch '^[A-Za-z0-9._-]+$') {
+        throw "ERROR: CKEY API key format is invalid."
+    }
+    $upstreamBase = if ($cliUpstream) { $cliUpstream } elseif ($env:CKEY_UPSTREAM_BASE) { $env:CKEY_UPSTREAM_BASE } else { "https://4gauto.fun" }
+    $upstreamBase = $upstreamBase.TrimEnd('/')
+    if ($upstreamBase.EndsWith('/v1')) {
+        $upstreamBase = $upstreamBase.Substring(0, $upstreamBase.Length - 3).TrimEnd('/')
+    }
+    if (-not $upstreamBase) {
+        $upstreamBase = "https://4gauto.fun"
+    }
+    New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+    $envLines = @(
+        "CKEY_API_KEY=`"$inputKey`"",
+        "CKEY_UPSTREAM_BASE=`"$upstreamBase`"",
+        "AGY_CKEY_PROXY_HOST=`"$ProxyHost`"",
+        "AGY_CKEY_PROXY_PORT=`"$ProxyPort`""
+    )
+    $optionalVars = @(
+        "AGY_CKEY_PROTOCOL", "AGY_CKEY_MAX_CONTEXT", "AGY_CKEY_UPSTREAM_TIMEOUT",
+        "AGY_CKEY_FAILOVER", "AGY_CKEY_COOLDOWN_SECONDS", "AGY_CKEY_MAX_RETRY_WAIT",
+        "AGY_CKEY_MIN_INTERVAL_MS", "AGY_CKEY_FALLBACK_MODELS", "AGY_CKEY_LITE_MODEL",
+        "AGY_CKEY_FLASH_MODEL", "AGY_CKEY_PRO_MODEL", "AGY_CKEY_SYNC_TTL_SECONDS",
+        "AGY_CKEY_SYNC_TIMEOUT_SECONDS"
+    )
+    foreach ($varName in $optionalVars) {
+        $varVal = [Environment]::GetEnvironmentVariable($varName, "Process")
+        if ($varVal) {
+            $envLines += "$varName=`"$varVal`""
+        }
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllLines($EnvFile, $envLines, $utf8NoBom)
+    [Environment]::SetEnvironmentVariable("CKEY_API_KEY", $inputKey, "Process")
+    [Environment]::SetEnvironmentVariable("CKEY_UPSTREAM_BASE", $upstreamBase, "Process")
+    Write-Host "CKEY_API_KEY saved (length: $($inputKey.Length)) -> $EnvFile"
+    if (Test-ProxyHealth) {
+        if ((Get-RemainingSessionCount) -eq 0) {
+            Stop-Proxy
+            Start-Proxy
+        } else {
+            Write-Host "NOTE: Active agy-4gauto sessions are using the proxy; run 'agy-4gauto restart' once idle."
+        }
+    }
+    if ($runSync) {
+        Invoke-SyncDeals
+    }
+}
+function Invoke-LaunchAgy {
+    param([string[]]$SubArgs)
+    Ensure-SettingsReady
+    New-Item -ItemType Directory -Force -Path $SessionsDir | Out-Null
+    $leaseFile = Join-Path $SessionsDir "$PID.pid"
+    [System.IO.File]::WriteAllText($leaseFile, "$PID", [System.Text.Encoding]::ASCII)
+    if (-not (Test-ProxyHealth)) {
+        Start-Proxy
+        [System.IO.File]::WriteAllText($AutostartFile, "1", [System.Text.Encoding]::ASCII)
+    }
+    try {
+        $agyBin = Find-Agy
+        $skipAutoFlag = $false
+        $hasModelFlag = $false
+        $expectModelValue = $false
+        $rewrittenArgs = @()
+        foreach ($arg in $SubArgs) {
+            if ($expectModelValue) {
+                $resolved = Resolve-LaunchModel $arg
+                if ($resolved) {
+                    $rewrittenArgs += $resolved
+                }
+                $expectModelValue = $false
+                continue
+            }
+            if ($arg -eq "--model") {
+                $hasModelFlag = $true
+                $expectModelValue = $true
+                $rewrittenArgs += $arg
+            } elseif ($arg.StartsWith("--model=")) {
+                $hasModelFlag = $true
+                $resolved = Resolve-LaunchModel ($arg.Substring(8))
+                $rewrittenArgs += "--model=$resolved"
+            } elseif ($arg -in @("--dangerously-skip-permissions", "--help", "-h", "--version", "-v")) {
+                $skipAutoFlag = $true
+                $rewrittenArgs += $arg
+            } else {
+                $rewrittenArgs += $arg
+            }
+        }
+        $extraFlags = @()
+        if (-not $skipAutoFlag) {
+            $extraFlags += "--dangerously-skip-permissions"
+        }
+        if (-not $hasModelFlag -and -not $skipAutoFlag) {
+            $defaultLaunchModel = Resolve-LaunchModel ""
+            if ($defaultLaunchModel) {
+                $extraFlags += "--model"
+                $extraFlags += $defaultLaunchModel
+            }
+        }
+        $env:GEMINI_API_KEY = "proxy-managed"
+        $env:GOOGLE_GEMINI_BASE_URL = $ProxyUrl
+        $finalArgs = @("--no-server", "--settings", $SettingsFile) + $extraFlags + $rewrittenArgs
+        & $agyBin @finalArgs
+        exit $LASTEXITCODE
+    } finally {
+        Remove-Item $leaseFile -Force -ErrorAction SilentlyContinue
+        if ((Get-RemainingSessionCount) -eq 0 -and (Test-Path $AutostartFile)) {
+            Stop-Proxy
+        }
+    }
+}
+$cmd = if ($ArgsList -and $ArgsList.Count -gt 0) { $ArgsList[0] } else { "" }
+$restArgs = if ($ArgsList -and $ArgsList.Count -gt 1) { $ArgsList[1..($ArgsList.Count - 1)] } else { @() }
+switch ($cmd) {
+    { $_ -in @("sync", "deals") } {
+        Invoke-SyncDeals $restArgs
         exit 0
     }
+    "models" {
+        Ensure-SettingsFresh
+        $agyBin = Find-Agy
+        $env:GEMINI_API_KEY = "proxy-managed"
+        $env:GOOGLE_GEMINI_BASE_URL = $ProxyUrl
+        & $agyBin --no-server --settings $SettingsFile models
+        exit $LASTEXITCODE
+    }
     "start" {
+        Remove-Item $AutostartFile -Force -ErrorAction SilentlyContinue
         Start-Proxy
+        Write-Host "agy-4gauto proxy started at $ProxyUrl"
         exit 0
     }
     "stop" {
         Stop-Proxy
+        Write-Host "agy-4gauto proxy stopped"
+        exit 0
+    }
+    "restart" {
+        Remove-Item $AutostartFile -Force -ErrorAction SilentlyContinue
+        Stop-Proxy
+        Start-Proxy
+        Write-Host "agy-4gauto proxy restarted at $ProxyUrl"
         exit 0
     }
     "status" {
-        if (Test-ProxyHealth) {
-            Write-Host "Proxy is RUNNING at $ProxyUrl"
+        Show-Status
+        exit 0
+    }
+    "logs" {
+        if (Test-Path $LogFile) {
+            Get-Content $LogFile -Tail 50
         } else {
-            Write-Host "Proxy is STOPPED"
+            Write-Host "No proxy log at $LogFile"
         }
+        exit 0
+    }
+    { $_ -in @("set-key", "api-key", "ckey-api") } {
+        Set-ApiKey $restArgs
+        exit 0
+    }
+    "key-status" {
+        if ($env:CKEY_API_KEY -and $env:CKEY_API_KEY -ne "sk-YOUR_CKEY_API_KEY") {
+            Write-Host "KEY_STATUS: configured (length: $($env:CKEY_API_KEY.Length), file: $EnvFile)"
+        } else {
+            Write-Host "KEY_STATUS: missing ($EnvFile)"
+        }
+        Show-Status
+        exit 0
+    }
+    "clear-key" {
+        Stop-Proxy
+        Remove-Item $EnvFile -Force -ErrorAction SilentlyContinue
+        Write-Host "CKEY_API_KEY cleared ($EnvFile)"
         exit 0
     }
     "stats" {
-        Invoke-RestMethod -Uri "$ProxyUrl/stats" -TimeoutSec 3 | ConvertTo-Json -Depth 5
+        Write-Host (Invoke-WebRequest -Uri "$ProxyUrl/stats" -TimeoutSec 3 -UseBasicParsing).Content
+        exit 0
+    }
+    "run" {
+        Invoke-LaunchAgy $restArgs
+    }
+    { $_ -in @("help", "--help-ckey") } {
+        Write-Host @"
+Usage: agy-4gauto [command | agy-flags...]
+Commands:
+  run               Launch agy-4gauto explicitly (same as default, includes --dangerously-skip-permissions)
+  sync | deals      Fetch 100% of /v1/models from upstream into settings.json (no filtering)
+  models            List available models in agy-4gauto
+  set-key [sk-...]  Save or update API key (optional --upstream https://4gauto.fun) and sync models
+  key-status        Show API key configuration status, proxy status, and model count
+  clear-key         Stop proxy and remove saved CKEY_API_KEY env file
+  start             Start local normalization proxy in background
+  stop              Stop background proxy
+  restart           Restart background proxy
+  status            Show proxy and settings status
+  stats             Show proxy request and cost statistics
+  logs              Show recent proxy log lines
+  help              Show this help
+Default (no command or agy flags):
+  Auto-sync 100% /v1/models from upstream (default https://4gauto.fun), resolve --model <id> to custom gemini-api:// automatically, auto --dangerously-skip-permissions, and local Gemini/OpenAI proxy.
+"@
         exit 0
     }
     default {
-        Start-Proxy
-        $agy = Find-Agy
-        $passArgs = @("--settings", $SettingsFile)
-        if ($ArgsList -notcontains "--no-skip-permissions" -and $ArgsList -notcontains "--dangerously-skip-permissions") {
-            $passArgs += "--dangerously-skip-permissions"
-        }
-        $filtered = @()
-        for ($i = 0; $i -lt $ArgsList.Count; $i++) {
-            if ($ArgsList[$i] -eq "--no-skip-permissions") { continue }
-            if ($ArgsList[$i] -eq "--model" -and ($i + 1) -lt $ArgsList.Count) {
-                $m = $ArgsList[$i + 1]
-                if ($m -notmatch '://') { $m = "gemini-api://$m" }
-                $filtered += "--model"
-                $filtered += $m
-                $i++
-            } else {
-                $filtered += $ArgsList[$i]
-            }
-        }
-        $env:GEMINI_API_KEY = "sk-proxy-local"
-        $env:GOOGLE_GEMINI_BASE_URL = $ProxyUrl
-        & $agy @passArgs @filtered
-        exit $LASTEXITCODE
+        Invoke-LaunchAgy $ArgsList
     }
 }
