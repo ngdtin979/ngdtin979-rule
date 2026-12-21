@@ -27,7 +27,7 @@ Determine the user's intent from the arguments passed after `/ckey-api`:
      ```bash
      ~/.local/bin/agy-ckey models | grep CKEY
      ```
-   - If `sync` fails with HTTP 401 or 403, inform the user that CKEY rejected the key and show `/ckey-api <valid-sk-...>` (obtain a key at `https://ckey.vn/llm-api/setup`).
+   - If `sync` fails with HTTP 401 or 403, inform the user that the provider rejected the key and show `/ckey-api <valid-sk-...>` (obtain a key at `https://4gauto.fun`).
 
 2. **No argument or `status`**:
    - Run `~/.local/bin/agy-ckey key-status` (if installed).
@@ -36,7 +36,7 @@ Determine the user's intent from the arguments passed after `/ckey-api`:
      - `agy-ckey set-key` in terminal for masked interactive input
      - `/ckey-api sync` to refresh CKEY deal models
      - `/ckey-api clear` to remove the saved key
-     - Key portal: `https://ckey.vn/llm-api/setup`
+     - Key portal: `https://4gauto.fun` (top-up docs: `https://combackg.fun/api-docs`)
 
 3. **`sync` or `deals`**:
    - Run `~/.local/bin/agy-ckey sync` and `~/.local/bin/agy-ckey models | grep CKEY`.

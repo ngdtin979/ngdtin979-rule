@@ -75,4 +75,4 @@ Luôn cài đặt đầy đủ bộ script di động (`$HOME`-based, 0 dòng tr
 Báo cáo ngắn gọn bằng văn bản thuần túy (không emoji, tuyệt đối không in lại API key):
 - Root Rules đã cài tại `~/.gemini/AGENTS.md` và `~/.gemini/config/rules/`.
 - Lệnh tùy biến `/ckey-api` đã cài tại `~/.gemini/config/skills/ckey-api/SKILL.md` (nếu đang mở cùng phiên CLI, chạy `/skills reload` để nạp ngay).
-- Trạng thái `agy-ckey` và model mặc định (nếu đã có key), hoặc hướng dẫn nhập key sau bằng `/ckey-api <sk-...>` (lấy key tại `https://ckey.vn/llm-api/setup`) hoặc `agy-ckey set-key` ngoài terminal.
+- Trạng thái `agy-ckey` và model mặc định (nếu đã có key), hoặc hướng dẫn nhập key sau bằng `/ckey-api <sk-...>` (lấy key tại `https://4gauto.fun`) hoặc `agy-ckey set-key` ngoài terminal.

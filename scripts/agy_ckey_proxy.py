@@ -27,7 +27,6 @@ RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
 TRANSIENT_BACKOFF_SECONDS = (1.5, 3.5)
 RATE_LIMIT_BACKOFF_SECONDS = (4.0, 10.0, 20.0)
 MAX_RECENT_ERRORS = 20
-FLASH_FAMILIES = ("deepseek", "glm", "gemini", "qwen", "hunyuan")
 STRIP_SCHEMA_KEYS = {
     "$schema",
     "additionalProperties",
@@ -244,7 +243,7 @@ def resolve_upstream_protocol(model_name, server):
     if "openai" in endpoint_types:
         return "openai"
     lowered_base = server.upstream_base.lower()
-    if "xah.io" in lowered_base or "generativelanguage.googleapis.com" in lowered_base:
+    if "generativelanguage.googleapis.com" in lowered_base:
         return "gemini"
     return "openai"
 def replace_model_in_path(clean_path, new_model):
@@ -764,16 +763,12 @@ def record_usage(model_name, usage_obj):
     prompt_tokens = int(usage_obj.get("promptTokenCount") or 0)
     output_tokens = int(usage_obj.get("candidatesTokenCount") or 0)
     cached_tokens = int(usage_obj.get("cachedContentTokenCount") or 0)
-    x_ckey = usage_obj.get("x_ckey") or {}
-    cost = float(x_ckey.get("cost") or 0.0)
     with STATS_LOCK:
-        STATS["total_cost_vnd"] = round(STATS["total_cost_vnd"] + cost, 4)
         STATS["prompt_tokens_total"] += prompt_tokens
         STATS["output_tokens_total"] += output_tokens
         STATS["cached_tokens_total"] += cached_tokens
         entry = STATS["by_model"].setdefault(model_name, {"requests": 0, "cost_vnd": 0.0, "cached_tokens": 0})
         entry["requests"] += 1
-        entry["cost_vnd"] = round(entry["cost_vnd"] + cost, 4)
         entry["cached_tokens"] += cached_tokens
 class ProxyHTTPServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True

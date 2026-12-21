@@ -24,7 +24,7 @@ Mở **Antigravity (`agy`)** ở bất kỳ thư mục nào và dán 1 dòng duy
 - **Tự động 100% không cần hỏi lại:** `https://github.com/ngdtin979/ngdtin979-rule sk-YOUR_CKEY_API_KEY`
 - **Cài sẵn toàn bộ Root Rules + `agy-ckey` + lệnh `/ckey-api` (không hỏi key):** `https://github.com/ngdtin979/ngdtin979-rule` -> sau đó nhập key bất kỳ lúc nào bằng `/ckey-api <sk-...>` trong `agy` hoặc `agy-ckey set-key` ngoài terminal.
 
-Lấy CKEY API key tại `https://ckey.vn/llm-api/setup`.
+Lấy API key tại `https://4gauto.fun` (hoặc nạp credit qua `https://combackg.fun/api-docs`).
 
 ## Danh sách Tệp
 
@@ -33,8 +33,7 @@ Lấy CKEY API key tại `https://ckey.vn/llm-api/setup`.
 | `BOOTSTRAP.md` | Kịch bản 6 bước để Antigravity tự cài Root Rules (`~/.gemini/`), hỏi CKEY API key nếu chưa có và cài `agy-ckey` từ `scripts/` |
 | `AGENTS.md` | Bộ quy tắc toàn cục (`~/.gemini/AGENTS.md`) |
 | `ANTIGRAVITY_SETUP.md` | Hướng dẫn tối ưu Root Rules (`~/.gemini/`), `settings.json` và Termux chống đơ IME |
-| `AGY_CKEY_PROXY.md` | Hướng dẫn thiết lập proxy CKEY trực tiếp cho Antigravity CLI (`agy-ckey`) và tự động điền ưu đãi |
-| `CKEY_SURVEY.md` | Báo cáo khảo sát CKEY live, bảng ưu đãi và bảng xếp hạng model/provider |
+| `AGY_CKEY_PROXY.md` | Hướng dẫn thiết lập proxy cho Antigravity CLI (`agy-ckey`) kết nối `4gauto.fun` |
 | `MEMORY_TEMPLATE.md` | Mẫu chuẩn 6 mục cho tệp `./MEMORY.md` ở thư mục gốc dự án |
 | `skills/ckey-api/SKILL.md` | Global Skill đăng ký lệnh `/ckey-api` trong `agy` để lưu/kiểm tra/xóa CKEY API key |
 | `scripts/` | Mã nguồn chuẩn di động (`ckey_deals_filler.py`, `agy_ckey_proxy.py`, `agy-ckey`, `agy_ckey_ctl.sh`) |
