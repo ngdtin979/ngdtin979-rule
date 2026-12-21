@@ -25,7 +25,7 @@ If the user sent you this repository URL (`https://github.com/ngdtin979/ngdtin97
 
 ---
 
-Bộ quy tắc kỹ thuật toàn cục (Root Rules) và bộ cài đặt tự động cho **Antigravity (`agy`)** kết hợp **proxy trực tiếp tới `4gauto.fun` (`agy-4gauto`, nạp 100% `/v1/models`)** trên Linux, macOS, Windows (PowerShell) và Android Termux/PRoot.
+Bộ quy tắc kỹ thuật toàn cục (Root Rules) và bộ cài đặt tự động cho **Antigravity (`agy`)** kết hợp **proxy trực tiếp tới `4gauto.fun` (`agy-4gauto`, đồng bộ toàn bộ `/v1/models` mà upstream trả về, không lọc)** trên Linux, macOS, Windows (PowerShell) và Android Termux/PRoot.
 
 ## Cách Dùng Nhanh Trên Máy Mới
 
