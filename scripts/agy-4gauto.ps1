@@ -74,9 +74,26 @@ if ($ProxyPort -eq "18789") {
     $SessionsDir = Join-Path $ConfigDir "sessions-${ProxyPort}"
 }
 function Test-ProxyHealth {
+    $client = New-Object System.Net.Sockets.TcpClient
     try {
-        $response = Invoke-WebRequest -Uri "$ProxyUrl/health" -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
-        return $response.StatusCode -eq 200
+        $async = $client.BeginConnect($ProxyHost, [int]$ProxyPort, $null, $null)
+        if (-not $async.AsyncWaitHandle.WaitOne(150)) {
+            return $false
+        }
+        $client.EndConnect($async)
+    } catch {
+        return $false
+    } finally {
+        $client.Close()
+    }
+    try {
+        $request = [System.Net.WebRequest]::Create("$ProxyUrl/health")
+        $request.Proxy = $null
+        $request.Timeout = 1500
+        $response = $request.GetResponse()
+        $status = [int]$response.StatusCode
+        $response.Close()
+        return ($status -eq 200)
     } catch {
         return $false
     }
@@ -107,9 +124,12 @@ function Start-Proxy {
         return
     }
     $pythonBin = Find-Python
-    $process = Start-Process -FilePath $pythonBin -ArgumentList @($ProxyScript) -RedirectStandardOutput $LogFile -RedirectStandardError "$LogFile.err" -WindowStyle Hidden -PassThru
+    $process = Start-Process -FilePath $pythonBin -ArgumentList "`"$ProxyScript`"" -RedirectStandardOutput $LogFile -RedirectStandardError "$LogFile.err" -WindowStyle Hidden -PassThru
     [System.IO.File]::WriteAllText($PidFile, "$($process.Id)", [System.Text.Encoding]::ASCII)
     for ($attempt = 0; $attempt -lt 25; $attempt++) {
+        if ($process.HasExited) {
+            break
+        }
         Start-Sleep -Milliseconds 200
         if (Test-ProxyHealth) {
             return
