@@ -27,6 +27,9 @@ for REQUIRED_FILE in \
   "${REPO_ROOT}/AGY_VILAO_PROXY.md" \
   "${REPO_ROOT}/MEMORY_TEMPLATE.md" \
   "${REPO_ROOT}/skills/vilao-api/SKILL.md" \
+  "${REPO_ROOT}/skills/auto-compact/SKILL.md" \
+  "${REPO_ROOT}/hooks/hooks.json" \
+  "${REPO_ROOT}/hooks/auto_compact_guard.py" \
   "${REPO_ROOT}/scripts/agy-vilao" \
   "${REPO_ROOT}/scripts/agy-vilao.ps1" \
   "${REPO_ROOT}/scripts/agy-vilao.cmd" \
@@ -38,8 +41,8 @@ for REQUIRED_FILE in \
     fail "preflight source missing ${REQUIRED_FILE}"
   fi
 done
-echo "--- step 2: install root rules and the global skill ---"
-mkdir -p "${HOME}/.gemini/config/rules" "${HOME}/.gemini/config/skills/vilao-api"
+echo "--- step 2: install root rules, global skills, and auto-compact hook ---"
+mkdir -p "${HOME}/.gemini/config/rules" "${HOME}/.gemini/config/skills/vilao-api" "${HOME}/.gemini/config/skills/auto-compact" "${HOME}/.gemini/config/hooks"
 cp "${HOME}/.config/ngdtin979-rule/AGENTS.md" "${HOME}/.gemini/AGENTS.md"
 cp "${HOME}/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md" \
    "${HOME}/.config/ngdtin979-rule/AGY_VILAO_PROXY.md" \
@@ -47,12 +50,21 @@ cp "${HOME}/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md" \
    "${HOME}/.gemini/config/rules/"
 cp "${HOME}/.config/ngdtin979-rule/skills/vilao-api/SKILL.md" \
    "${HOME}/.gemini/config/skills/vilao-api/SKILL.md"
+cp "${HOME}/.config/ngdtin979-rule/skills/auto-compact/SKILL.md" \
+   "${HOME}/.gemini/config/skills/auto-compact/SKILL.md"
+cp "${HOME}/.config/ngdtin979-rule/hooks/auto_compact_guard.py" \
+   "${HOME}/.gemini/config/hooks/auto_compact_guard.py"
+cp "${HOME}/.config/ngdtin979-rule/hooks/hooks.json" \
+   "${HOME}/.gemini/config/hooks.json"
 for INSTALLED in \
   "${HOME}/.gemini/AGENTS.md" \
   "${HOME}/.gemini/config/rules/ANTIGRAVITY_SETUP.md" \
   "${HOME}/.gemini/config/rules/AGY_VILAO_PROXY.md" \
   "${HOME}/.gemini/config/rules/MEMORY_TEMPLATE.md" \
-  "${HOME}/.gemini/config/skills/vilao-api/SKILL.md" ; do
+  "${HOME}/.gemini/config/skills/vilao-api/SKILL.md" \
+  "${HOME}/.gemini/config/skills/auto-compact/SKILL.md" \
+  "${HOME}/.gemini/config/hooks/auto_compact_guard.py" \
+  "${HOME}/.gemini/config/hooks.json" ; do
   if [ -f "${INSTALLED}" ]; then
     pass "installed ${INSTALLED#${HOME}/}"
   else
@@ -64,6 +76,12 @@ if [ "${AGENTS_BYTES}" -le 24000 ]; then
   pass "AGENTS.md is ${AGENTS_BYTES} bytes, under the 24000 byte limit"
 else
   fail "AGENTS.md is ${AGENTS_BYTES} bytes, over the 24000 byte limit"
+fi
+MEMORY_BYTES=$(wc -c < "${REPO_ROOT}/MEMORY.md")
+if [ "${MEMORY_BYTES}" -le 6000 ]; then
+  pass "MEMORY.md is ${MEMORY_BYTES} bytes, under the 6000 byte limit"
+else
+  fail "MEMORY.md is ${MEMORY_BYTES} bytes, over the 6000 byte limit"
 fi
 echo "--- step 3: install the portable wrapper ---"
 mkdir -p "${HOME}/.local/share/agy-vilao-proxy" "${HOME}/.local/bin"
@@ -177,21 +195,23 @@ assert entry["modelFeatures"]["supportsImages"] is False
 assert entry["modelFeatures"]["supportsToolCalls"] is True
 class DummyServer:
     pass
-extra_models = filler.parse_extra_models(json.dumps([{"id": "bfly/gemini-3.8-flash", "context": 262144, "model_options": {"supports_tools": True}}]))
-assert [item["id"] for item in extra_models] == ["bfly/gemini-3.8-flash"], extra_models
+extra_models = filler.parse_extra_models(json.dumps([{"id": "opc/custom-model", "context": 262144, "model_options": {"supports_tools": True}}]))
+assert [item["id"] for item in extra_models] == ["opc/custom-model"], extra_models
 assert extra_models[0]["source"] == "extra"
 assert filler.parse_extra_models("not json") == []
 assert filler.parse_extra_models("[\"opc/only-an-id\"]")[0]["id"] == "opc/only-an-id"
+assert filler.parse_exclude_models("vendor/a, vendor/b,vendor/a") == ["vendor/a", "vendor/b"]
+assert filler.parse_exclude_models('["vendor/b", "vendor/a"]') == ["vendor/a", "vendor/b"]
 extra_slug, extra_entry = filler.build_custom_model_entry(extra_models[0], 256000)
-assert extra_slug == "bfly/gemini-3.8-flash"
-assert extra_entry["modelName"] == "gemini-api://bfly/gemini-3.8-flash"
+assert extra_slug == "opc/custom-model"
+assert extra_entry["modelName"] == "gemini-api://opc/custom-model"
 assert extra_entry["maxTokens"] == 256000
 cache_file = os.path.join(home_dir, ".config", "agy-vilao-proxy", "models_cache.json")
 mixed_catalog = [
     sample_item,
     {
-        "id": "bfly/gemini-3.8-flash",
-        "provider_prefix": "bfly",
+        "id": "opc/custom-token-model",
+        "provider_prefix": "opc",
         "model_type": "text",
         "pricing_mode": "token",
         "active": True,
@@ -212,8 +232,8 @@ for bare_alias in ("pro", "flash", "lite"):
     bare_path, bare_resolved, bare_orig = proxy.resolve_request_route(f"/v1beta/models/{bare_alias}:streamGenerateContent?alt=sse", DummyServer())
     assert bare_resolved == "opc/deepseek-v4.1-flash", (bare_alias, bare_path, bare_resolved)
     assert bare_orig == bare_alias
-sig_one = filler.compute_extra_models_signature([{"id": "bfly/gemini-3.8-flash", "context": 131072}])
-sig_two = filler.compute_extra_models_signature([{"id": "bfly/gemini-3.8-flash", "context": 262144}])
+sig_one = filler.compute_extra_models_signature([{"id": "opc/custom-model", "context": 131072}])
+sig_two = filler.compute_extra_models_signature([{"id": "opc/custom-model", "context": 262144}])
 assert sig_one != sig_two
 test_settings = os.path.join(home_dir, ".config", "agy-vilao-proxy", "test_cache_settings.json")
 test_cache = os.path.join(home_dir, ".config", "agy-vilao-proxy", "test_cache.json")
@@ -226,12 +246,48 @@ with open(test_cache, "w", encoding="utf-8") as fh:
         "generated_at": now_ts,
         "max_context_cap": 256000,
         "upstream_base": "https://api.vilao.ai",
-        "extra_model_ids": ["bfly/gemini-3.8-flash"],
+        "extra_model_ids": ["opc/custom-model"],
         "extra_models_signature": sig_one,
+        "exclude_models": [],
         "selected_models": mixed_catalog,
     }, fh)
-assert filler.is_cache_fresh(test_cache, test_settings, 300, now_ts + 10, 256000, "https://api.vilao.ai", ["bfly/gemini-3.8-flash"], sig_one) is True
-assert filler.is_cache_fresh(test_cache, test_settings, 300, now_ts + 10, 256000, "https://api.vilao.ai", ["bfly/gemini-3.8-flash"], sig_two) is False
+assert filler.is_cache_fresh(test_cache, test_settings, 300, now_ts + 10, 256000, "https://api.vilao.ai", ["opc/custom-model"], sig_one, []) is True
+assert filler.is_cache_fresh(test_cache, test_settings, 300, now_ts + 10, 256000, "https://api.vilao.ai", ["opc/custom-model"], sig_two, []) is False
+assert filler.is_cache_fresh(test_cache, test_settings, 300, now_ts + 10, 256000, "https://api.vilao.ai", ["opc/custom-model"], sig_one, ["opc/custom-token-model"]) is False
+with open(os.path.join(home_dir, ".gemini", "config", "hooks.json"), "r", encoding="utf-8") as fh:
+    hooks_cfg = json.load(fh)
+hook_cmd = hooks_cfg["auto-compact-guard"]["PreInvocation"][0]["command"]
+assert hook_cmd == "python3 hooks/auto_compact_guard.py"
+spec_h = importlib.util.spec_from_file_location("auto_compact_guard", os.path.join(home_dir, ".gemini", "config", "hooks", "auto_compact_guard.py"))
+guard = importlib.util.module_from_spec(spec_h)
+spec_h.loader.exec_module(guard)
+transcript_test = os.path.join(home_dir, "transcript.jsonl")
+artifact_test = os.path.join(home_dir, "artifact_dir")
+with open(transcript_test, "w", encoding="utf-8") as fh:
+    fh.write(json.dumps({"type": "PLANNER_RESPONSE", "input_tokens": 5000, "cache_read_tokens": 40000}) + "\n")
+assert guard.evaluate_hook({"conversationId": "conv-1", "transcriptPath": transcript_test, "artifactDirectoryPath": artifact_test, "invocationNum": 0, "initialNumSteps": 10}) == {}
+with open(transcript_test, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"type": "PLANNER_RESPONSE", "input_tokens": 5000, "cache_read_tokens": 190000}) + "\n")
+assert guard.evaluate_hook({"conversationId": "conv-1", "transcriptPath": transcript_test, "artifactDirectoryPath": artifact_test, "invocationNum": 1, "initialNumSteps": 20}) == {}
+import subprocess
+hook_proc = subprocess.run(
+    ["sh", "-c", hook_cmd],
+    cwd=os.path.join(home_dir, ".gemini", "config"),
+    input=json.dumps({"conversationId": "conv-1", "transcriptPath": transcript_test, "artifactDirectoryPath": artifact_test, "invocationNum": 0, "initialNumSteps": 20}),
+    text=True,
+    capture_output=True,
+    check=True,
+)
+hook_out = json.loads(hook_proc.stdout)
+assert "injectSteps" in hook_out and "[auto-compact]" in hook_out["injectSteps"][0]["systemMessage"]["systemMessage"]
+assert guard.evaluate_hook({"conversationId": "conv-1", "transcriptPath": transcript_test, "artifactDirectoryPath": artifact_test, "invocationNum": 0, "initialNumSteps": 25}) == {}
+with open(transcript_test, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"type": "PLANNER_RESPONSE", "input_tokens": 2000, "cache_read_tokens": 28000}) + "\n")
+assert guard.evaluate_hook({"conversationId": "conv-1", "transcriptPath": transcript_test, "artifactDirectoryPath": artifact_test, "invocationNum": 0, "initialNumSteps": 30}) == {}
+with open(transcript_test, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"type": "PLANNER_RESPONSE", "input_tokens": 5000, "cache_read_tokens": 190000}) + "\n")
+hook_out_retriggered = guard.evaluate_hook({"conversationId": "conv-1", "transcriptPath": transcript_test, "artifactDirectoryPath": artifact_test, "invocationNum": 0, "initialNumSteps": 32})
+assert "injectSteps" in hook_out_retriggered
 import http.client, http.server, threading
 class FakeConn:
     def __init__(self):
@@ -413,20 +469,20 @@ if [ -e "${REPO_ROOT}/scripts/agy_vilao_ctl.sh" ]; then
 else
   pass "scripts/agy_vilao_ctl.sh is absent"
 fi
-if grep -q "AGY_VILAO_EXTRA_MODELS" "${REPO_ROOT}/scripts/agy-vilao.ps1" && ! grep -q "AGY_VILAO_FALLBACK_MODELS" "${REPO_ROOT}/scripts/agy-vilao.ps1"; then
-  pass "agy-vilao.ps1 supports AGY_VILAO_EXTRA_MODELS without legacy fallback model vars"
+if grep -q "AGY_VILAO_EXTRA_MODELS" "${REPO_ROOT}/scripts/agy-vilao.ps1" && grep -q "AGY_VILAO_EXCLUDE_MODELS" "${REPO_ROOT}/scripts/agy-vilao.ps1" && ! grep -q "AGY_VILAO_FALLBACK_MODELS" "${REPO_ROOT}/scripts/agy-vilao.ps1"; then
+  pass "agy-vilao.ps1 supports AGY_VILAO_EXTRA_MODELS and AGY_VILAO_EXCLUDE_MODELS without legacy fallback model vars"
 else
   fail "agy-vilao.ps1 optional env vars are out of sync"
 fi
-STALE_REFS=$(grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode" \
+STALE_REFS=$(grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode|bfly/gemini-3\.8-flash" \
   "${REPO_ROOT}/AGENTS.md" "${REPO_ROOT}/ANTIGRAVITY_SETUP.md" "${REPO_ROOT}/AGY_VILAO_PROXY.md" \
   "${REPO_ROOT}/BOOTSTRAP.md" "${REPO_ROOT}/MEMORY.md" "${REPO_ROOT}/MEMORY_TEMPLATE.md" \
-  "${REPO_ROOT}/README.md" "${REPO_ROOT}/skills" "${REPO_ROOT}/scripts" \
+  "${REPO_ROOT}/README.md" "${REPO_ROOT}/skills" "${REPO_ROOT}/hooks" "${REPO_ROOT}/scripts" \
   --exclude-dir="__pycache__" | wc -l || true)
 if [ "${STALE_REFS}" -eq 0 ]; then
-  pass "zero legacy provider or Termux/PRoot agy references across shipped files"
+  pass "zero legacy, Termux/PRoot agy, or bfly/gemini-3.8-flash references across shipped files"
 else
-  fail "found ${STALE_REFS} stale legacy or Termux/PRoot agy references"
+  fail "found ${STALE_REFS} stale references across shipped files"
 fi
 BLANK_FAILURES=0
 for CODE_FILE in \
@@ -435,6 +491,7 @@ for CODE_FILE in \
   "${REPO_ROOT}/scripts/agy-vilao.cmd" \
   "${REPO_ROOT}/scripts/agy_vilao_proxy.py" \
   "${REPO_ROOT}/scripts/vilao_models_filler.py" \
+  "${REPO_ROOT}/hooks/auto_compact_guard.py" \
   "${REPO_ROOT}/tests/test_bootstrap.sh" ; do
   if [ "$(grep -c '^[[:space:]]*$' "${CODE_FILE}" || true)" -ne 0 ]; then
     fail "blank line found in ${CODE_FILE}"

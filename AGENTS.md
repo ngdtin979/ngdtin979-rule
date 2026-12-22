@@ -123,8 +123,8 @@ Cấm nhãn sinh tự động, chú thích văn phong trợ lý ảo, thẻ ẩn
   - Không gọi subagent cho tác vụ chỉ cần 1–3 thao tác đọc/kiểm tra trực tiếp.
   - Trên **Antigravity (`agy`)**: tận dụng Root Rules tại `~/.gemini/AGENTS.md` + `~/.gemini/config/rules/`, Orchestrator gốc (`planner` + `executor`), `invoke_subagent` (`research` cho khảo sát rộng, `self` cho nhánh độc lập) và `agy-vilao` (proxy trực tiếp tới `api.vilao.ai`, đồng bộ toàn bộ `/v1/models`, kiểm chứng bằng `MODELS_COUNT`).
   - Luôn loại trừ thư mục nặng/hệ thống (`.build-runtime`, `.cache`, `builtin`, `Android/obb`, tệp nhị phân).
-- **Tự kiểm tra & Khởi tạo nếu chưa có (Bootstrap):** Khi người dùng gửi link `https://github.com/ngdtin979/ngdtin979-rule` hoặc khi môi trường thiếu `~/.gemini/AGENTS.md`, `~/.gemini/config/skills/vilao-api/SKILL.md` hay `~/.local/bin/agy-vilao` (`%USERPROFILE%\.local\bin\agy-vilao.cmd` trên Windows), chủ động đọc `~/.config/ngdtin979-rule/BOOTSTRAP.md` để cài đặt thẳng Root Rules, global skill `/vilao-api` và `agy-vilao` (không dừng hỏi key; tự nạp nếu đã có hoặc hướng dẫn dùng `/vilao-api <sk-...>`), rồi kiểm chứng thực tế.
-- **Nén Ngữ cảnh (`/compact`):** Cập nhật `MEMORY.md` tại chỗ trước khi kết thúc lượt; theo dõi chỉ báo `ctx %` và chủ động chạy `/compact` sau các đợt báo cáo lớn.
+- **Tự kiểm tra & Khởi tạo nếu chưa có (Bootstrap):** Khi người dùng gửi link `https://github.com/ngdtin979/ngdtin979-rule` hoặc khi môi trường thiếu `~/.gemini/AGENTS.md`, `~/.gemini/config/skills/vilao-api/SKILL.md`, `~/.gemini/config/skills/auto-compact/SKILL.md`, `~/.gemini/config/hooks.json` hay `~/.local/bin/agy-vilao` (`%USERPROFILE%\.local\bin\agy-vilao.cmd` trên Windows), chủ động đọc `~/.config/ngdtin979-rule/BOOTSTRAP.md` để cài đặt thẳng Root Rules, các global skill (`/vilao-api`, `/auto-compact`), hook nén ngữ cảnh và `agy-vilao` (không dừng hỏi key; tự nạp nếu đã có hoặc hướng dẫn dùng `/vilao-api <sk-...>`), rồi kiểm chứng thực tế.
+- **Nén Ngữ cảnh (`/auto-compact` & `/compact`):** Cập nhật `MEMORY.md` tại chỗ trước khi kết thúc lượt; khi chỉ báo `ctx %` cao hoặc hook `[auto-compact]` nhắc theo ngưỡng, kích hoạt luồng skill `/auto-compact` (nén hội thoại nhàn rỗi bằng `agy conversations compact --yes` khi phù hợp và gợi ý sẵn một dòng `/compact <tóm tắt trọng tâm>` để người dùng chạy trực tiếp).
 
 ## 8. Ranh giới Đỏ An toàn, Khả năng Hoàn tác & Vệ sinh Bí mật
 
@@ -143,4 +143,4 @@ Cấm nhãn sinh tự động, chú thích văn phong trợ lý ảo, thẻ ẩn
 5. Không chạm ranh giới đỏ, không để lại tệp tạm thừa trong dự án.
 6. Cập nhật `MEMORY.md` tại chỗ (`<= 6.000` byte) nếu thay đổi kiến trúc, tệp lõi, lệnh hoặc bất biến.
 7. Báo cáo ngắn gọn, trung thực, nêu rõ phạm vi đã kiểm chứng và liên kết đường dẫn tệp.
-8. Nén ngữ cảnh sau báo cáo: chủ động chạy `/compact` khi chỉ báo `ctx %` cao.
+8. Nén ngữ cảnh sau báo cáo: cập nhật `MEMORY.md` và gợi ý lệnh `/compact <trọng tâm>` (hoặc xử lý theo `/auto-compact`) khi chỉ báo `ctx %` cao.

@@ -1,0 +1,11 @@
+{
+  "auto-compact-guard": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 hooks/auto_compact_guard.py",
+        "timeout": 5
+      }
+    ]
+  }
+}

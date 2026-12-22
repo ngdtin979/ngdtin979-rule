@@ -22,7 +22,7 @@ jobs:
       - name: Assert every POSIX file is stored with LF and has zero CR bytes
         run: |
           failures=0
-          for target_file in scripts/agy-vilao scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py tests/test_bootstrap.sh; do
+          for target_file in scripts/agy-vilao scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py hooks/auto_compact_guard.py tests/test_bootstrap.sh; do
             if [ ! -f "${target_file}" ]; then
               echo "MISSING ${target_file}"
               failures=$((failures + 1))
@@ -43,7 +43,8 @@ jobs:
         run: |
           bash -n scripts/agy-vilao
           bash -n tests/test_bootstrap.sh
-          python3 -m py_compile scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py
+          python3 -m py_compile scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py hooks/auto_compact_guard.py
+          python3 -c 'import json; json.load(open("hooks/hooks.json", "r", encoding="utf-8"))'
           echo "SYNTAX_OK"
       - name: Assert the wrapper runs without the agy binary present
         run: |
@@ -77,7 +78,7 @@ jobs:
       - name: Assert the documented install targets all exist
         run: |
           missing=0
-          for required_file in AGENTS.md ANTIGRAVITY_SETUP.md AGY_VILAO_PROXY.md MEMORY_TEMPLATE.md skills/vilao-api/SKILL.md scripts/agy-vilao scripts/agy-vilao.ps1 scripts/agy-vilao.cmd scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py; do
+          for required_file in AGENTS.md ANTIGRAVITY_SETUP.md AGY_VILAO_PROXY.md MEMORY_TEMPLATE.md skills/vilao-api/SKILL.md skills/auto-compact/SKILL.md hooks/hooks.json hooks/auto_compact_guard.py scripts/agy-vilao scripts/agy-vilao.ps1 scripts/agy-vilao.cmd scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py; do
             if [ -f "${required_file}" ]; then
               echo "OK ${required_file}"
             else
@@ -106,11 +107,11 @@ jobs:
           fi
       - name: Refuse legacy provider or Termux/PRoot agy references
         run: |
-          stale_count=$(grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode" AGENTS.md ANTIGRAVITY_SETUP.md AGY_VILAO_PROXY.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills scripts --exclude-dir="__pycache__" | wc -l)
+          stale_count=$(grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode|bfly/gemini-3\.8-flash" AGENTS.md ANTIGRAVITY_SETUP.md AGY_VILAO_PROXY.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills hooks scripts --exclude-dir="__pycache__" | wc -l)
           echo "stale_references=${stale_count}"
           if [ "${stale_count}" -ne 0 ]; then
             echo "FAIL stale legacy or Termux/PRoot agy references remain"
-            grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode" AGENTS.md ANTIGRAVITY_SETUP.md AGY_VILAO_PROXY.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills scripts --exclude-dir="__pycache__"
+            grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode|bfly/gemini-3\.8-flash" AGENTS.md ANTIGRAVITY_SETUP.md AGY_VILAO_PROXY.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills hooks scripts --exclude-dir="__pycache__"
             exit 1
           fi
           if [ -e scripts/agy_vilao_ctl.sh ]; then
@@ -119,7 +120,7 @@ jobs:
           fi
       - name: Assert zero blank lines in shipped code files
         run: |
-          for code_file in scripts/agy-vilao scripts/agy-vilao.ps1 scripts/agy-vilao.cmd scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py tests/test_bootstrap.sh; do
+          for code_file in scripts/agy-vilao scripts/agy-vilao.ps1 scripts/agy-vilao.cmd scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py hooks/auto_compact_guard.py tests/test_bootstrap.sh; do
             blank_count=$(grep -c '^[[:space:]]*$' "${code_file}" || true)
             echo "${code_file} blank=${blank_count}"
             if [ "${blank_count}" -ne 0 ]; then

@@ -13,6 +13,7 @@ Antigravity tự động nạp Root Rules từ hệ thống tệp theo giới h�
 - **`~/.gemini/config/rules/*.md`** (`model_decision`): chỉ chép các tệp hướng dẫn Antigravity đang dùng có YAML frontmatter hợp lệ (`trigger: model_decision` và `description`), gồm `ANTIGRAVITY_SETUP.md`, `AGY_VILAO_PROXY.md`, `MEMORY_TEMPLATE.md`. Antigravity chỉ chèn mục lục mô tả vào prompt nền và đọc toàn văn khi tác vụ cần tới, giữ sạch ngân sách ngữ cảnh. Tuyệt đối không đặt tệp thiếu frontmatter `trigger` vào `~/.gemini/config/rules/` vì Antigravity sẽ âm thầm bỏ qua.
 - **Không cần cấu hình rule thủ công cho từng dự án:** Root Rules tại `~/.gemini/` áp dụng trực tiếp cho mọi workspace. Xóa `~/.gemini/GEMINI.md` cũ nếu trùng nội dung với `~/.gemini/AGENTS.md`.
 - **`~/.gemini/config/skills/vilao-api/SKILL.md`**: global skill tự động đăng ký lệnh `/vilao-api` trong `agy` để cấu hình, kiểm tra hoặc xóa Vilao API key mà không cần hỏi thủ công khi bootstrap.
+- **`~/.gemini/config/skills/auto-compact/SKILL.md` và `~/.gemini/config/hooks.json`**: global skill `/auto-compact` kết hợp hook `PreInvocation` (`~/.gemini/config/hooks/auto_compact_guard.py`) theo dõi telemetry token thực tế từ `transcript.jsonl` theo ngưỡng (`180K` token + cooldown `24` bước) để nhắc lưu `./MEMORY.md`, thu gọn các hội thoại nhàn rỗi qua `agy conversations compact --yes` và gợi ý lệnh `/compact <trọng tâm>` đúng lúc mà không phá prompt cache ở ngữ cảnh nhỏ.
 
 ## 2. Tối ưu `~/.gemini/antigravity-cli/settings.json`
 
@@ -29,7 +30,7 @@ Khi cập nhật `~/.gemini/antigravity-cli/settings.json`, **luôn hợp nhất
 ```
 
 Lưu ý cấu hình thực tế:
-- `"usageIndicators": ["context"]`: hiển thị mức chiếm dụng ngữ cảnh (`ctx XX%`) ngay cạnh ô nhập; cập nhật `./MEMORY.md` trước khi gọi `/compact [tập trung]` (hoặc `agy conversations compact`).
+- `"usageIndicators": ["context"]`: hiển thị mức chiếm dụng ngữ cảnh (`ctx XX%`) ngay cạnh ô nhập; dùng skill `/auto-compact` hoặc cập nhật `./MEMORY.md` trước khi chạy `/compact <trọng tâm>` (cho phiên hiện tại) hoặc `agy conversations compact --yes` (cho các hội thoại đã lưu ở trạng thái nhàn rỗi).
 - Mặc định giữ Antigravity CLI dùng tài khoản Google đã đăng nhập (tách biệt với lệnh `agy-vilao` dùng Vilao AI API key).
 
 ## 3. Tuy chon Proxy Vilao AI cho Antigravity CLI (`agy-vilao`)

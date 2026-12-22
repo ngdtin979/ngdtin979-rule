@@ -16,7 +16,7 @@ DEFAULT_UPSTREAM_BASE = "https://api.vilao.ai"
 DEFAULT_MAX_CONTEXT = 256000
 MIN_MAX_CONTEXT = 64000
 MAX_MAX_CONTEXT = 1000000
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 def load_env_file(env_path):
     values = {}
     if not os.path.isfile(env_path):
@@ -82,6 +82,18 @@ def infer_family(model_id):
         if family in lowered:
             return family
     return "other"
+def parse_exclude_models(raw_value):
+    text = str(raw_value or "").strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                return sorted({str(item).strip() for item in parsed if str(item).strip()})
+        except ValueError:
+            pass
+    return sorted({token.strip() for token in text.split(",") if token.strip()})
 def parse_extra_models(raw_value):
     if not raw_value:
         return []
@@ -193,7 +205,7 @@ def count_configured_models(settings_path):
         return 0
     custom = (data.get("customModelsConfig") or {}).get("customModels") or {}
     return len(custom) if isinstance(custom, dict) else 0
-def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, expected_max_context, expected_upstream, expected_extra_model_ids=None, expected_extra_signature=None):
+def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, expected_max_context, expected_upstream, expected_extra_model_ids=None, expected_extra_signature=None, expected_exclude_models=None):
     if max_age_seconds <= 0 or not os.path.isfile(cache_path) or not os.path.isfile(output_settings_path):
         return False
     try:
@@ -208,6 +220,8 @@ def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, ex
         if expected_extra_model_ids is not None and list(cache.get("extra_model_ids") or []) != list(expected_extra_model_ids):
             return False
         if expected_extra_signature is not None and cache.get("extra_models_signature") != expected_extra_signature:
+            return False
+        if expected_exclude_models is not None and list(cache.get("exclude_models") or []) != list(expected_exclude_models):
             return False
         generated_at = float(cache.get("generated_at", 0))
         if now_ts - generated_at > max_age_seconds:
@@ -274,9 +288,11 @@ def main():
     upstream_base = resolve_upstream_base(args.upstream, args.env_file)
     env_values = load_env_file(args.env_file)
     configured_extra_models = parse_extra_models(resolve_setting("AGY_VILAO_EXTRA_MODELS", env_values))
-    extra_model_ids = [item["id"] for item in configured_extra_models]
-    extra_signature = compute_extra_models_signature(configured_extra_models)
-    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap, upstream_base, extra_model_ids, extra_signature):
+    exclude_models = parse_exclude_models(resolve_setting("AGY_VILAO_EXCLUDE_MODELS", env_values))
+    exclude_set = set(exclude_models)
+    extra_model_ids = [item["id"] for item in configured_extra_models if item["id"] not in exclude_set]
+    extra_signature = compute_extra_models_signature([item for item in configured_extra_models if item["id"] not in exclude_set])
+    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap, upstream_base, extra_model_ids, extra_signature, exclude_models):
         if args.print_table or args.write_report:
             with open(args.cache_file, "r", encoding="utf-8") as handle:
                 cached = json.load(handle)
@@ -305,7 +321,7 @@ def main():
         if not isinstance(raw, dict):
             continue
         model_id = str(raw.get("id") or "").strip()
-        if not model_id or model_id in seen_ids:
+        if not model_id or model_id in seen_ids or model_id in exclude_set:
             continue
         seen_ids.add(model_id)
         endpoint_types = raw.get("supported_endpoint_types")
@@ -329,7 +345,7 @@ def main():
             "family": infer_family(model_id),
         })
     for extra_item in configured_extra_models:
-        if extra_item["id"] in seen_ids:
+        if extra_item["id"] in seen_ids or extra_item["id"] in exclude_set:
             continue
         seen_ids.add(extra_item["id"])
         extra_model_options = extra_item.get("model_options")
@@ -369,6 +385,7 @@ def main():
         "upstream_base": upstream_base,
         "extra_model_ids": extra_model_ids,
         "extra_models_signature": extra_signature,
+        "exclude_models": exclude_models,
         "total_v1_models": len(selected_models),
         "selected_models": selected_models,
     }

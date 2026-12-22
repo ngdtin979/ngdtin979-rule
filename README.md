@@ -19,7 +19,7 @@ If the user sent you this repository URL (`https://github.com/ngdtin979/ngdtin97
    }
    ```
 2. **Read `~/.config/ngdtin979-rule/BOOTSTRAP.md` and execute Steps 0 to 6 completely** (Step 0 is the preflight file check and must run first):
-   - Install **Root Rules globally** directly into `~/.gemini/AGENTS.md` and `~/.gemini/config/rules/`, plus the global `/vilao-api` skill into `~/.gemini/config/skills/vilao-api/SKILL.md` (do NOT manually create per-project `./AGENTS.md` files).
+   - Install **Root Rules globally** directly into `~/.gemini/AGENTS.md` and `~/.gemini/config/rules/`, the global `/vilao-api` and `/auto-compact` skills under `~/.gemini/config/skills/`, and the threshold-gated `auto-compact` hook (`~/.gemini/config/hooks.json` + `~/.gemini/config/hooks/auto_compact_guard.py`) (do NOT manually create per-project `./AGENTS.md` files).
    - Install the portable `agy-vilao` proxy directly from `~/.config/ngdtin979-rule/scripts/`.
    - **DO NOT stop to ask the user for an API key.** If a key (`sk-...` in the prompt, `~/.config/agy-vilao-proxy/env`, or `$VILAO_API_KEY`) is already present, configure it and run `agy-vilao sync`; otherwise finish setup and tell the user they can add their key anytime with `/vilao-api <sk-...>` (or `agy-vilao set-key` in terminal). Never echo real API keys in chat replies, logs, `MEMORY.md`, or repository files.
 
@@ -47,6 +47,8 @@ Tài liệu & tạo API key Vilao AI: `https://vilao.ai/vi/docs/quickstart` (Bas
 | `MEMORY_TEMPLATE.md` | Mẫu chuẩn 6 mục cho tệp `./MEMORY.md` ở thư mục gốc dự án |
 | `MEMORY.md` | Tri thức hiện hành của dự án `ngdtin979-rule` |
 | `skills/vilao-api/SKILL.md` | Global Skill đăng ký lệnh `/vilao-api` trong `agy` để lưu/kiểm tra/xóa API key |
+| `skills/auto-compact/SKILL.md` | Global Skill đăng ký lệnh `/auto-compact` để lưu `MEMORY.md`, nén hội thoại nhàn rỗi và tạo lệnh `/compact` có trọng tâm |
+| `hooks/` | Hook `PreInvocation` (`hooks.json`, `auto_compact_guard.py`) tự động cảnh báo nén ngữ cảnh theo ngưỡng token |
 | `scripts/` | Mã nguồn chuẩn di động (`vilao_models_filler.py`, `agy_vilao_proxy.py`, `agy-vilao`, `agy-vilao.ps1`, `agy-vilao.cmd`) |
 | `tests/test_bootstrap.sh` | Kiểm thử đầu-cuối quy trình bootstrap và hợp đồng proxy/wrapper |
 | `.github/workflows/bootstrap-guards.yml` | CI kiểm tra xuống dòng, cú pháp và ràng buộc bootstrap trên GitHub Actions |

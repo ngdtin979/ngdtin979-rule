@@ -16,6 +16,9 @@ for REQUIRED_FILE in \
   "${RULE_REPO}/AGY_VILAO_PROXY.md" \
   "${RULE_REPO}/MEMORY_TEMPLATE.md" \
   "${RULE_REPO}/skills/vilao-api/SKILL.md" \
+  "${RULE_REPO}/skills/auto-compact/SKILL.md" \
+  "${RULE_REPO}/hooks/hooks.json" \
+  "${RULE_REPO}/hooks/auto_compact_guard.py" \
   "${RULE_REPO}/scripts/agy-vilao" \
   "${RULE_REPO}/scripts/agy-vilao.ps1" \
   "${RULE_REPO}/scripts/agy-vilao.cmd" \
@@ -33,7 +36,9 @@ echo "PREFLIGHT_OK"
 $RuleRepo = Join-Path $env:USERPROFILE ".config\ngdtin979-rule"
 $RequiredFiles = @(
     "AGENTS.md", "ANTIGRAVITY_SETUP.md", "AGY_VILAO_PROXY.md", "MEMORY_TEMPLATE.md",
-    "skills\vilao-api\SKILL.md", "scripts\agy-vilao", "scripts\agy-vilao.ps1",
+    "skills\vilao-api\SKILL.md", "skills\auto-compact\SKILL.md",
+    "hooks\hooks.json", "hooks\auto_compact_guard.py",
+    "scripts\agy-vilao", "scripts\agy-vilao.ps1",
     "scripts\agy-vilao.cmd", "scripts\agy_vilao_proxy.py",
     "scripts\vilao_models_filler.py"
 )
@@ -76,14 +81,17 @@ if (Test-Path (Join-Path $RuleRepo ".git")) {
 
 Chạy lại **Bước 0** sau khi clone hoặc pull xong.
 
-## Bước 2: Cài đặt Root Rules & Skill `/vilao-api` Toàn cục (`~/.gemini/`)
+## Bước 2: Cài đặt Root Rules, Skills & Hook Tự động Toàn cục (`~/.gemini/`)
 
-1. Chép quy tắc toàn cục, các tài liệu `trigger: model_decision` và global skill `/vilao-api` vào `~/.gemini/`:
+1. Chép quy tắc toàn cục, các tài liệu `trigger: model_decision`, các global skill (`/vilao-api`, `/auto-compact`) và hook ngưỡng nén ngữ cảnh (`hooks.json` + `auto_compact_guard.py`) vào `~/.gemini/`:
    ```bash
-   mkdir -p ~/.gemini/config/rules ~/.gemini/config/skills/vilao-api
+   mkdir -p ~/.gemini/config/rules ~/.gemini/config/skills/vilao-api ~/.gemini/config/skills/auto-compact ~/.gemini/config/hooks
    cp ~/.config/ngdtin979-rule/AGENTS.md ~/.gemini/AGENTS.md
    cp ~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md ~/.config/ngdtin979-rule/AGY_VILAO_PROXY.md ~/.config/ngdtin979-rule/MEMORY_TEMPLATE.md ~/.gemini/config/rules/
    cp ~/.config/ngdtin979-rule/skills/vilao-api/SKILL.md ~/.gemini/config/skills/vilao-api/SKILL.md
+   cp ~/.config/ngdtin979-rule/skills/auto-compact/SKILL.md ~/.gemini/config/skills/auto-compact/SKILL.md
+   cp ~/.config/ngdtin979-rule/hooks/auto_compact_guard.py ~/.gemini/config/hooks/auto_compact_guard.py
+   cp ~/.config/ngdtin979-rule/hooks/hooks.json ~/.gemini/config/hooks.json
    rm -f ~/.gemini/GEMINI.md ~/.gemini/config/GEMINI.md
    wc -c ~/.gemini/AGENTS.md
    ```
@@ -91,12 +99,20 @@ Chạy lại **Bước 0** sau khi clone hoặc pull xong.
    ```powershell
    $RuleRepo = Join-Path $env:USERPROFILE ".config\ngdtin979-rule"
    $GeminiDir = Join-Path $env:USERPROFILE ".gemini"
-   New-Item -ItemType Directory -Force -Path (Join-Path $GeminiDir "config\rules"), (Join-Path $GeminiDir "config\skills\vilao-api") | Out-Null
+   New-Item -ItemType Directory -Force -Path (Join-Path $GeminiDir "config\rules"), (Join-Path $GeminiDir "config\skills\vilao-api"), (Join-Path $GeminiDir "config\skills\auto-compact"), (Join-Path $GeminiDir "config\hooks") | Out-Null
    Copy-Item (Join-Path $RuleRepo "AGENTS.md") (Join-Path $GeminiDir "AGENTS.md") -Force
    foreach ($RuleFile in @("ANTIGRAVITY_SETUP.md", "AGY_VILAO_PROXY.md", "MEMORY_TEMPLATE.md")) {
        Copy-Item (Join-Path $RuleRepo $RuleFile) (Join-Path $GeminiDir "config\rules") -Force
    }
    Copy-Item (Join-Path $RuleRepo "skills\vilao-api\SKILL.md") (Join-Path $GeminiDir "config\skills\vilao-api\SKILL.md") -Force
+   Copy-Item (Join-Path $RuleRepo "skills\auto-compact\SKILL.md") (Join-Path $GeminiDir "config\skills\auto-compact\SKILL.md") -Force
+   Copy-Item (Join-Path $RuleRepo "hooks\auto_compact_guard.py") (Join-Path $GeminiDir "config\hooks\auto_compact_guard.py") -Force
+   $HookPython = Get-Command python -ErrorAction SilentlyContinue | Where-Object { $_.Source -notmatch "WindowsApps" } | Select-Object -First 1 -ExpandProperty Source
+   $HookCmd = if ($HookPython) { "`"$HookPython`" hooks/auto_compact_guard.py" } else { "python hooks/auto_compact_guard.py" }
+   $HooksConfig = Get-Content (Join-Path $RuleRepo "hooks\hooks.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+   $HooksConfig.'auto-compact-guard'.PreInvocation[0].command = $HookCmd
+   $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+   [System.IO.File]::WriteAllText((Join-Path $GeminiDir "config\hooks.json"), ($HooksConfig | ConvertTo-Json -Depth 6), $Utf8NoBom)
    foreach ($LegacyFile in @("GEMINI.md", "config\GEMINI.md")) {
        Remove-Item (Join-Path $GeminiDir $LegacyFile) -Force -ErrorAction SilentlyContinue
    }
@@ -205,17 +221,17 @@ Trên Windows **không tồn tại** tệp `~/.local/bin/agy-vilao`, chỉ có `
   ```bash
   ~/.local/bin/agy-vilao key-status
   ~/.local/bin/agy-vilao help
-  ls -la ~/.gemini/config/skills/vilao-api/SKILL.md
+  ls -la ~/.gemini/config/skills/vilao-api/SKILL.md ~/.gemini/config/skills/auto-compact/SKILL.md ~/.gemini/config/hooks.json ~/.gemini/config/hooks/auto_compact_guard.py
   ```
   ```powershell
   agy-vilao key-status
   agy-vilao help
-  Get-Item (Join-Path $env:USERPROFILE ".gemini\config\skills\vilao-api\SKILL.md")
+  Get-Item (Join-Path $env:USERPROFILE ".gemini\config\skills\vilao-api\SKILL.md"), (Join-Path $env:USERPROFILE ".gemini\config\skills\auto-compact\SKILL.md"), (Join-Path $env:USERPROFILE ".gemini\config\hooks.json"), (Join-Path $env:USERPROFILE ".gemini\config\hooks\auto_compact_guard.py")
   ```
 
 ## Bước 6: Báo cáo Kết quả
 
 Báo cáo ngắn gọn bằng văn bản thuần túy (không emoji, tuyệt đối không in lại API key):
 - Root Rules đã cài tại `~/.gemini/AGENTS.md` và `~/.gemini/config/rules/`.
-- Lệnh tùy biến `/vilao-api` đã cài tại `~/.gemini/config/skills/vilao-api/SKILL.md` (nếu đang mở cùng phiên CLI, chạy `/skills reload` để nạp ngay).
+- Lệnh tùy biến `/vilao-api` (`~/.gemini/config/skills/vilao-api/SKILL.md`), `/auto-compact` (`~/.gemini/config/skills/auto-compact/SKILL.md`) và hook ngưỡng nén ngữ cảnh (`~/.gemini/config/hooks.json`) đã được cài đặt (nếu đang mở cùng phiên CLI, chạy `/skills reload` để nạp skill ngay).
 - Trạng thái `agy-vilao` và model mặc định (nếu đã có key), hoặc hướng dẫn nhập key sau bằng `/vilao-api <sk-...>` (tài liệu `https://vilao.ai/vi/docs/quickstart`) hoặc `agy-vilao set-key` ngoài terminal.
