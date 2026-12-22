@@ -341,7 +341,10 @@ def load_catalog_snapshot():
             if not flash_candidate:
                 flash_candidate = first_text_id or (str(selected_models[0].get("id") or "").strip() if selected_models else "")
             if not pro_candidate:
-                pro_candidate = last_text_id or (str(selected_models[-1].get("id") or "").strip() if selected_models else "")
+                # Prefer the flash tier before the last text id: with a mixed catalog the last id
+                # is an arbitrary model (here a pricier token-priced one), so "pro" would silently
+                # mean it; the last-text-id fallback only remains for a catalog with no text model.
+                pro_candidate = flash_candidate or last_text_id or (str(selected_models[-1].get("id") or "").strip() if selected_models else "")
         except Exception:
             pass
         CATALOG_CACHE["mtime"] = mtime
