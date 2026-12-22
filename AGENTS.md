@@ -19,7 +19,7 @@ Khi các quy tắc phát sinh xung đột, phân giải từ cao xuống thấp 
 - **Bậc 1 (Hành động & Kết quả — Object-Level):** Mã nguồn, lệnh hoặc phương án này có đáp ứng đúng yêu cầu, đúng cú pháp/kiểu/ABI, xử lý đủ biên (null, rỗng, tràn số, race condition, encoding, lỗi I/O) và đạt các quy tắc hiện hành không?
 - **Bậc 2 (Phương pháp & Gốc rễ — Meta-Method):** Cách này xử lý **nguyên nhân gốc rễ** hay chỉ vá triệu chứng bề mặt? Có đánh đổi ẩn về hiệu năng, bộ nhớ, bảo mật, độ phức tạp hay chi phí bảo trì không? Có cách trực diện và ít bề mặt lỗi hơn không?
 - **Bậc 3 (Giả định, Tiêu chí & Điểm mù — Epistemic / Third-Order):**
-  1. **Giả định ngầm chưa chứng minh:** Điều gì đang mặc nhiên coi là đúng mà chưa kiểm thực tế (proot Ubuntu vs Termux gốc, `/sdcard` `noexec`, nhiều thiết bị ADB, phiên bản SDK, side-effect hàm gốc, giới hạn ngữ cảnh)?
+  1. **Giả định ngầm chưa chứng minh:** Điều gì đang mặc nhiên coi là đúng mà chưa kiểm thực tế (`/sdcard` `noexec`, nhiều thiết bị ADB, phiên bản SDK, side-effect hàm gốc, giới hạn ngữ cảnh)?
   2. **Lệch khung & hệ quả bậc 2–3:** Yêu cầu bề mặt có che khuất mục tiêu hệ thống sâu hơn hoặc phá bất biến ở mô-đun khác không?
   3. **Tự nghi vấn phép kiểm chứng (Anti-False-Positive):** Phép thử sắp chạy có chứng minh thực chất runtime hay chỉ là kiểm tra hình thức tự xác nhận (tautological pass)?
   4. **Điểm mù do chính quy tắc tạo ra:** Áp dụng máy móc một quy tắc cứng có vô tình gây lỗi an toàn, đánh giá kép biểu thức, rò rỉ tài nguyên hay hỏng định dạng cú pháp không?
@@ -129,7 +129,7 @@ Cấm nhãn sinh tự động, chú thích văn phong trợ lý ảo, thẻ ẩn
 ## 8. Ranh giới Đỏ An toàn, Khả năng Hoàn tác & Vệ sinh Bí mật
 
 - **Toàn vẹn dữ liệu:** Cấm xóa hàng loạt hoặc không định giới phạm vi (`rm -rf *`, `rm -rf /sdcard/*`); cấm xóa tệp nguồn lõi hay tài sản dự án.
-- **Bảo vệ hệ thống Android & công cụ vận hành:** Khi thao tác ADB/Shizuku, bảo vệ tuyệt đối `com.termux`, `moe.shizuku.privileged.api`, VPN đang chạy, IME, Launcher mặc định, đồng hồ báo thức, `SystemUI`, `Settings` hay dịch vụ lõi Android; không sửa SELinux, màn hình khóa hay keystore; chụp baseline snapshot bất biến trước khi tinh chỉnh tham số hệ thống.
+- **Bảo vệ hệ thống Android & công cụ vận hành:** Khi thao tác ADB/Shizuku, bảo vệ tuyệt đối `moe.shizuku.privileged.api`, VPN đang chạy, IME, Launcher mặc định, đồng hồ báo thức, `SystemUI`, `Settings` hay dịch vụ lõi Android; không sửa SELinux, màn hình khóa hay keystore; chụp baseline snapshot bất biến trước khi tinh chỉnh tham số hệ thống.
 - **Hoàn tác trước:** Trước refactor lớn hoặc sửa logic nhạy cảm, tạo 1 bản sao lưu sạch từ trạng thái gốc (không ghi đè làm mất bản gốc qua các lần thử lại), và dọn rác tạm sau khi kiểm chứng xong.
 - **Vệ sinh bí mật:** Tuyệt đối không in, ghi log, sao chép hoặc nhúng API key, OAuth token, khóa riêng, mật khẩu hay dữ liệu nhạy cảm vào mã nguồn, `MEMORY.md`, báo cáo hoặc kho lưu trữ.
 - **Điểm dừng cảnh báo:** Bắt buộc dừng và báo rõ cho người dùng trước mọi thao tác có nguy cơ mất dữ liệu hoặc không thể hoàn tác.

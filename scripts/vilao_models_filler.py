@@ -38,31 +38,28 @@ def normalize_upstream_root(raw_url):
     if cleaned.endswith("/v1"):
         cleaned = cleaned[:-3].rstrip("/")
     return cleaned or DEFAULT_UPSTREAM_BASE
-def resolve_setting_with_fallback(primary_name, legacy_name, file_values, default_value=""):
-    for name in (primary_name, legacy_name):
-        if not name:
-            continue
-        env_value = os.environ.get(name, "").strip()
-        if env_value:
-            return env_value
-        file_value = file_values.get(name, "").strip()
-        if file_value:
-            return file_value
+def resolve_setting(setting_name, file_values, default_value=""):
+    env_value = os.environ.get(setting_name, "").strip()
+    if env_value:
+        return env_value
+    file_value = file_values.get(setting_name, "").strip()
+    if file_value:
+        return file_value
     return default_value
 def resolve_api_key(env_path):
     file_values = load_env_file(env_path)
-    return resolve_setting_with_fallback("VILAO_API_KEY", "CKEY_API_KEY", file_values)
+    return resolve_setting("VILAO_API_KEY", file_values)
 def resolve_upstream_base(cli_value, env_path):
     raw = str(cli_value or "").strip()
     if not raw:
         file_values = load_env_file(env_path)
-        raw = resolve_setting_with_fallback("VILAO_UPSTREAM_BASE", "", file_values)
+        raw = resolve_setting("VILAO_UPSTREAM_BASE", file_values)
     return normalize_upstream_root(raw)
 def resolve_max_context(cli_value, env_path):
     if cli_value and cli_value > 0:
         return min(max(int(cli_value), MIN_MAX_CONTEXT), MAX_MAX_CONTEXT)
     file_values = load_env_file(env_path)
-    raw = resolve_setting_with_fallback("AGY_VILAO_MAX_CONTEXT", "AGY_CKEY_MAX_CONTEXT", file_values)
+    raw = resolve_setting("AGY_VILAO_MAX_CONTEXT", file_values)
     if raw:
         try:
             return min(max(int(raw), MIN_MAX_CONTEXT), MAX_MAX_CONTEXT)
@@ -274,7 +271,7 @@ def main():
     now_ts = time.time()
     max_context_cap = resolve_max_context(args.max_context, args.env_file)
     upstream_base = resolve_upstream_base(args.upstream, args.env_file)
-    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap, upstream_base, [item["id"] for item in parse_extra_models(resolve_setting_with_fallback("AGY_VILAO_EXTRA_MODELS", "", load_env_file(args.env_file)))]):
+    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap, upstream_base, [item["id"] for item in parse_extra_models(resolve_setting("AGY_VILAO_EXTRA_MODELS", load_env_file(args.env_file)))]):
         if args.print_table or args.write_report:
             with open(args.cache_file, "r", encoding="utf-8") as handle:
                 cached = json.load(handle)
@@ -326,7 +323,7 @@ def main():
             "pricing": raw.get("pricing") or {},
             "family": infer_family(model_id),
         })
-    for extra_item in parse_extra_models(resolve_setting_with_fallback("AGY_VILAO_EXTRA_MODELS", "", load_env_file(args.env_file))):
+    for extra_item in parse_extra_models(resolve_setting("AGY_VILAO_EXTRA_MODELS", load_env_file(args.env_file))):
         if extra_item["id"] in seen_ids:
             continue
         seen_ids.add(extra_item["id"])

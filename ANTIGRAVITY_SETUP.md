@@ -1,6 +1,6 @@
 ---
 trigger: model_decision
-description: "Huong dan thiet lap va toi uu Antigravity CLI (agy), quy tac toan cuc ~/.gemini/AGENTS.md, settings.json, Termux chong do IME va tuy chon Vilao AI BYOK."
+description: "Huong dan thiet lap va toi uu Antigravity CLI (agy), quy tac toan cuc ~/.gemini/AGENTS.md, settings.json va tuy chon Vilao AI BYOK."
 ---
 # Hướng dẫn Thiết lập & Tối ưu Antigravity (`agy`)
 
@@ -30,19 +30,9 @@ Khi cập nhật `~/.gemini/antigravity-cli/settings.json`, **luôn hợp nhất
 
 Lưu ý cấu hình thực tế:
 - `"usageIndicators": ["context"]`: hiển thị mức chiếm dụng ngữ cảnh (`ctx XX%`) ngay cạnh ô nhập; cập nhật `./MEMORY.md` trước khi gọi `/compact [tập trung]` (hoặc `agy conversations compact`).
-- Giữ mặc định `"altScreenMode": "default"` (inline rendering) trên Termux Android để tránh xung đột mouse tracking và resize liên tục (`SIGWINCH`) khi ẩn/hiện bàn phím ảo.
 - Mặc định giữ Antigravity CLI dùng tài khoản Google đã đăng nhập (tách biệt với lệnh `agy-vilao` dùng Vilao AI API key).
 
-## 3. Tối ưu Termux & Ubuntu PRoot (Android)
-
-Để `agy` và `agy-vilao` không bị đơ input hoặc treo pipe khi chạy trên Termux + Ubuntu 26.04 PRoot:
-- **Cầu nối `~/bin/agy`:** dùng `exec proot-distro login ubuntu --work-dir "$(pwd)" --env "LANG=C.UTF-8" --env "LC_ALL=C.UTF-8" -- env ANTIGRAVITY_API_KEY="$ANTIGRAVITY_API_KEY" GEMINI_API_KEY="$GEMINI_API_KEY" VILAO_API_KEY="$VILAO_API_KEY" VILAO_UPSTREAM_BASE="$VILAO_UPSTREAM_BASE" GOOGLE_GEMINI_BASE_URL="$GOOGLE_GEMINI_BASE_URL" /root/.local/bin/agy "$@"` (0 dòng trắng, `chmod 700` hoặc `755`).
-- **`~/.bashrc` trong PRoot:** thêm `export LANG=C.UTF-8` và `export LC_ALL=C.UTF-8` để tránh rơi về locale `POSIX` khi xử lý tiếng Việt UTF-8 trên TUI raw-mode.
-- **`~/.termux/termux.properties`:** bật `enforce-char-based-input = true` nếu bàn phím ảo Android bị kẹt composing/gợi ý từ; chạy `termux-reload-settings` ngoài Termux thuần. Nếu cần giữ bỏ dấu Telex tự động của bàn phím, đổi về `false` và tắt tự động sửa lỗi/thanh gợi ý trong cài đặt bàn phím.
-- **Sửa lỗi treo pipe Ubuntu 26.04 (`uutils coreutils`):** nếu `/usr/bin/tail` trỏ tới `uutils/tail` và có `/usr/bin/gnutail`, tạo symlink `/usr/local/bin/tail -> /usr/bin/gnutail` để các lệnh pipe (`... | tail`) không treo vô thời hạn trong PRoot.
-- **Ổn định nền Android:** cấp quyền pin không hạn chế cho Termux và dùng `termux-wake-lock` cho phiên chạy dài.
-
-## 4. Tuy chon Proxy Vilao AI cho Antigravity CLI (`agy-vilao`)
+## 3. Tuy chon Proxy Vilao AI cho Antigravity CLI (`agy-vilao`)
 
 Antigravity CLI (`agy`) co the dung API key **Vilao AI** (`https://api.vilao.ai`, tai lieu `https://vilao.ai/vi/docs/quickstart`) qua proxy dich giao thuc noi bo `127.0.0.1:18789` (`AGY_VILAO_PROXY.md`) ma khong lam mat dang nhap Google Account goc:
 - Giu nguyen `~/.gemini/antigravity-cli/settings.json` cho tai khoan Google.

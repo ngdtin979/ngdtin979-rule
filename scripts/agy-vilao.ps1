@@ -56,9 +56,9 @@ function Load-EnvFile {
     }
 }
 Load-EnvFile
-$ProxyHost = if ($env:AGY_VILAO_PROXY_HOST) { $env:AGY_VILAO_PROXY_HOST } elseif ($env:AGY_CKEY_PROXY_HOST) { $env:AGY_CKEY_PROXY_HOST } else { "127.0.0.1" }
-$ProxyPort = if ($env:AGY_VILAO_PROXY_PORT) { $env:AGY_VILAO_PROXY_PORT } elseif ($env:AGY_CKEY_PROXY_PORT) { $env:AGY_CKEY_PROXY_PORT } else { "18789" }
-$SyncTtlSeconds = if ($env:AGY_VILAO_SYNC_TTL_SECONDS) { $env:AGY_VILAO_SYNC_TTL_SECONDS } elseif ($env:AGY_CKEY_SYNC_TTL_SECONDS) { $env:AGY_CKEY_SYNC_TTL_SECONDS } else { "300" }
+$ProxyHost = if ($env:AGY_VILAO_PROXY_HOST) { $env:AGY_VILAO_PROXY_HOST } else { "127.0.0.1" }
+$ProxyPort = if ($env:AGY_VILAO_PROXY_PORT) { $env:AGY_VILAO_PROXY_PORT } else { "18789" }
+$SyncTtlSeconds = if ($env:AGY_VILAO_SYNC_TTL_SECONDS) { $env:AGY_VILAO_SYNC_TTL_SECONDS } else { "300" }
 $ProxyUrl = "http://${ProxyHost}:${ProxyPort}"
 [Environment]::SetEnvironmentVariable("AGY_VILAO_PROXY_HOST", $ProxyHost, "Process")
 [Environment]::SetEnvironmentVariable("AGY_VILAO_PROXY_PORT", $ProxyPort, "Process")
@@ -275,7 +275,7 @@ function Set-ApiKey {
         }
     }
     $inputKey = ($inputKey -replace '[\r\n]', '').Trim()
-    if (-not $inputKey -or $inputKey -eq "sk-YOUR_VILAO_API_KEY" -or $inputKey -eq "sk-YOUR_CKEY_API_KEY") {
+    if (-not $inputKey -or $inputKey -eq "sk-YOUR_VILAO_API_KEY") {
         throw "ERROR: Invalid or empty Vilao API key."
     }
     if (-not $inputKey.StartsWith("sk-")) {
@@ -302,14 +302,18 @@ function Set-ApiKey {
     $optionalVars = @(
         "AGY_VILAO_PROTOCOL", "AGY_VILAO_MAX_CONTEXT", "AGY_VILAO_UPSTREAM_TIMEOUT",
         "AGY_VILAO_FAILOVER", "AGY_VILAO_COOLDOWN_SECONDS", "AGY_VILAO_MAX_RETRY_WAIT",
-        "AGY_VILAO_MIN_INTERVAL_MS", "AGY_VILAO_FALLBACK_MODELS", "AGY_VILAO_LITE_MODEL",
-        "AGY_VILAO_FLASH_MODEL", "AGY_VILAO_PRO_MODEL", "AGY_VILAO_SYNC_TTL_SECONDS",
-        "AGY_VILAO_SYNC_TIMEOUT_SECONDS"
+        "AGY_VILAO_RETRY_DEADLINE_SECONDS", "AGY_VILAO_STRICT_STREAM_TERMINATION",
+        "AGY_VILAO_MIN_INTERVAL_MS", "AGY_VILAO_EXTRA_MODELS",
+        "AGY_VILAO_SYNC_TTL_SECONDS", "AGY_VILAO_SYNC_TIMEOUT_SECONDS"
     )
     foreach ($varName in $optionalVars) {
         $varVal = [Environment]::GetEnvironmentVariable($varName, "Process")
         if ($varVal) {
-            $envLines += "$varName=`"$varVal`""
+            if ($varName -eq "AGY_VILAO_EXTRA_MODELS") {
+                $envLines += "$varName='$varVal'"
+            } else {
+                $envLines += "$varName=`"$varVal`""
+            }
         }
     }
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -447,8 +451,8 @@ switch ($cmd) {
         exit 0
     }
     "key-status" {
-        $effectiveKey = if ($env:VILAO_API_KEY) { $env:VILAO_API_KEY } else { $env:CKEY_API_KEY }
-        if ($effectiveKey -and $effectiveKey -ne "sk-YOUR_VILAO_API_KEY" -and $effectiveKey -ne "sk-YOUR_CKEY_API_KEY") {
+        $effectiveKey = $env:VILAO_API_KEY
+        if ($effectiveKey -and $effectiveKey -ne "sk-YOUR_VILAO_API_KEY") {
             Write-Host "KEY_STATUS: configured (length: $($effectiveKey.Length), file: $EnvFile)"
         } else {
             Write-Host "KEY_STATUS: missing ($EnvFile)"

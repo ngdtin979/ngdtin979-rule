@@ -210,32 +210,29 @@ def load_env_file(env_path):
                 value = value[1:-1]
             values[key] = value
     return values
-def resolve_setting(primary_name, file_values, default_value="", legacy_name=""):
-    for name in (primary_name, legacy_name):
-        if not name:
-            continue
-        env_value = os.environ.get(name, "").strip()
-        if env_value:
-            return env_value
-        file_value = file_values.get(name, "").strip()
-        if file_value:
-            return file_value
+def resolve_setting(setting_name, file_values, default_value=""):
+    env_value = os.environ.get(setting_name, "").strip()
+    if env_value:
+        return env_value
+    file_value = file_values.get(setting_name, "").strip()
+    if file_value:
+        return file_value
     return default_value
 def resolve_config():
     file_values = load_env_file(DEFAULT_ENV_PATH)
-    api_key = resolve_setting("VILAO_API_KEY", file_values, "", "CKEY_API_KEY")
+    api_key = resolve_setting("VILAO_API_KEY", file_values, "")
     upstream = normalize_upstream_root(resolve_setting("VILAO_UPSTREAM_BASE", file_values, DEFAULT_UPSTREAM_BASE))
-    protocol = resolve_setting("AGY_VILAO_PROTOCOL", file_values, "auto", "AGY_CKEY_PROTOCOL").lower()
+    protocol = resolve_setting("AGY_VILAO_PROTOCOL", file_values, "auto").lower()
     if protocol not in ("auto", "openai", "gemini"):
         protocol = "auto"
-    host = resolve_setting("AGY_VILAO_PROXY_HOST", file_values, DEFAULT_HOST, "AGY_CKEY_PROXY_HOST")
-    port = parse_clamped_int(resolve_setting("AGY_VILAO_PROXY_PORT", file_values, str(DEFAULT_PORT), "AGY_CKEY_PROXY_PORT"), DEFAULT_PORT, 1024, 65535)
-    upstream_timeout = parse_clamped_int(resolve_setting("AGY_VILAO_UPSTREAM_TIMEOUT", file_values, str(DEFAULT_UPSTREAM_TIMEOUT), "AGY_CKEY_UPSTREAM_TIMEOUT"), DEFAULT_UPSTREAM_TIMEOUT, 30, 900)
-    failover_enabled = parse_bool_flag(resolve_setting("AGY_VILAO_FAILOVER", file_values, "1", "AGY_CKEY_FAILOVER"), True)
-    cooldown_seconds = parse_clamped_int(resolve_setting("AGY_VILAO_COOLDOWN_SECONDS", file_values, str(DEFAULT_COOLDOWN_SECONDS), "AGY_CKEY_COOLDOWN_SECONDS"), DEFAULT_COOLDOWN_SECONDS, 5, 300)
-    max_retry_wait = parse_clamped_int(resolve_setting("AGY_VILAO_MAX_RETRY_WAIT", file_values, str(DEFAULT_MAX_RETRY_WAIT), "AGY_CKEY_MAX_RETRY_WAIT"), DEFAULT_MAX_RETRY_WAIT, 5, 120)
+    host = resolve_setting("AGY_VILAO_PROXY_HOST", file_values, DEFAULT_HOST)
+    port = parse_clamped_int(resolve_setting("AGY_VILAO_PROXY_PORT", file_values, str(DEFAULT_PORT)), DEFAULT_PORT, 1024, 65535)
+    upstream_timeout = parse_clamped_int(resolve_setting("AGY_VILAO_UPSTREAM_TIMEOUT", file_values, str(DEFAULT_UPSTREAM_TIMEOUT)), DEFAULT_UPSTREAM_TIMEOUT, 30, 900)
+    failover_enabled = parse_bool_flag(resolve_setting("AGY_VILAO_FAILOVER", file_values, "1"), True)
+    cooldown_seconds = parse_clamped_int(resolve_setting("AGY_VILAO_COOLDOWN_SECONDS", file_values, str(DEFAULT_COOLDOWN_SECONDS)), DEFAULT_COOLDOWN_SECONDS, 5, 300)
+    max_retry_wait = parse_clamped_int(resolve_setting("AGY_VILAO_MAX_RETRY_WAIT", file_values, str(DEFAULT_MAX_RETRY_WAIT)), DEFAULT_MAX_RETRY_WAIT, 5, 120)
     retry_deadline_seconds = parse_clamped_int(resolve_setting("AGY_VILAO_RETRY_DEADLINE_SECONDS", file_values, str(DEFAULT_RETRY_DEADLINE_SECONDS)), DEFAULT_RETRY_DEADLINE_SECONDS, 0, 120)
-    min_interval_ms = parse_clamped_int(resolve_setting("AGY_VILAO_MIN_INTERVAL_MS", file_values, str(DEFAULT_MIN_INTERVAL_MS), "AGY_CKEY_MIN_INTERVAL_MS"), DEFAULT_MIN_INTERVAL_MS, 0, 10000)
+    min_interval_ms = parse_clamped_int(resolve_setting("AGY_VILAO_MIN_INTERVAL_MS", file_values, str(DEFAULT_MIN_INTERVAL_MS)), DEFAULT_MIN_INTERVAL_MS, 0, 10000)
     return {
         "api_key": api_key,
         "upstream_base": upstream,

@@ -4,7 +4,7 @@ description: Configure, update, inspect, or remove the Vilao AI API key for agy-
 ---
 # Vilao AI API Key Manager (`/vilao-api`)
 
-Use this skill to manage the API key for `agy-vilao` without exposing the key in chat logs, `MEMORY.md`, `/sdcard/`, or Git.
+Use this skill to manage the API key for `agy-vilao` without exposing the key in chat logs, `MEMORY.md`, or Git.
 
 ## Instructions
 
@@ -12,7 +12,7 @@ Determine the user's intent from the arguments passed after `/vilao-api`:
 
 **Command spelling by platform.** Every command in this skill has two spellings. Use the one that matches the running platform; mixing them fails with exit 127 on Windows.
 
-- Linux, macOS, Termux: `~/.local/bin/agy-vilao <command>`
+- Linux, macOS: `~/.local/bin/agy-vilao <command>`
 - Windows PowerShell 5.1: `agy-vilao <command>` (resolves `%USERPROFILE%\.local\bin\agy-vilao.cmd`; that directory must be on `PATH`)
 
 1. **Key provided (`sk-...`)**:
@@ -69,5 +69,5 @@ Determine the user's intent from the arguments passed after `/vilao-api`:
 
 ## Security Guardrails
 
-- NEVER echo, log, or commit any raw `sk-...` key in responses, files, `MEMORY.md`, `/sdcard/`, or Git.
+- NEVER echo, log, or commit any raw `sk-...` key in responses, files, `MEMORY.md`, or Git.
 - NEVER modify `~/.gemini/antigravity-cli/settings.json` (preserves Google Account sign-in).

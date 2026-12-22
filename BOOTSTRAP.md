@@ -2,7 +2,7 @@
 
 **Quy tắc thực thi:** Khi được gọi từ **Antigravity (`agy`)** (hoặc agent đang hoạt động), chạy thẳng từ **Bước 0 đến Bước 6** **không dừng hỏi xác nhận và không dừng hỏi Vilao API key**. Sau khi clone về `~/.config/ngdtin979-rule`, đọc mọi tệp hướng dẫn và sao chép script trực tiếp từ thư mục local đó. Tuyệt đối không ghi API key vào `./AGENTS.md`, `./MEMORY.md`, mã nguồn dự án, kho Git hay tin nhắn trả lời.
 
-**Chuẩn tên gọi:** Lệnh, skill và tệp dùng tên `agy-vilao` / `/vilao-api` / `agy_vilao_proxy.py`. Biến môi trường chính là `VILAO_API_KEY`, `VILAO_UPSTREAM_BASE`, `AGY_VILAO_PROXY_HOST`, `AGY_VILAO_PROXY_PORT` (tự dự phòng đọc `CKEY_API_KEY` nếu biến mới chưa đặt).
+**Chuẩn tên gọi:** Lệnh, skill và tệp dùng tên `agy-vilao` / `/vilao-api` / `agy_vilao_proxy.py`. Biến môi trường chính là `VILAO_API_KEY`, `VILAO_UPSTREAM_BASE`, `AGY_VILAO_PROXY_HOST`, `AGY_VILAO_PROXY_PORT`.
 
 ## Bước 0: Kiểm tra trước (Preflight) — Bắt buộc, chạy trước mọi thao tác
 
@@ -20,8 +20,7 @@ for REQUIRED_FILE in \
   "${RULE_REPO}/scripts/agy-vilao.ps1" \
   "${RULE_REPO}/scripts/agy-vilao.cmd" \
   "${RULE_REPO}/scripts/agy_vilao_proxy.py" \
-  "${RULE_REPO}/scripts/vilao_models_filler.py" \
-  "${RULE_REPO}/scripts/agy_vilao_ctl.sh" ; do
+  "${RULE_REPO}/scripts/vilao_models_filler.py" ; do
   if [ ! -f "${REQUIRED_FILE}" ]; then
     echo "PREFLIGHT_FAIL: thieu tep ${REQUIRED_FILE}" >&2
     exit 1
@@ -36,7 +35,7 @@ $RequiredFiles = @(
     "AGENTS.md", "ANTIGRAVITY_SETUP.md", "AGY_VILAO_PROXY.md", "MEMORY_TEMPLATE.md",
     "skills\vilao-api\SKILL.md", "scripts\agy-vilao", "scripts\agy-vilao.ps1",
     "scripts\agy-vilao.cmd", "scripts\agy_vilao_proxy.py",
-    "scripts\vilao_models_filler.py", "scripts\agy_vilao_ctl.sh"
+    "scripts\vilao_models_filler.py"
 )
 $MissingFiles = @()
 foreach ($RelativeFile in $RequiredFiles) {
@@ -85,11 +84,10 @@ Chạy lại **Bước 0** sau khi clone hoặc pull xong.
    cp ~/.config/ngdtin979-rule/AGENTS.md ~/.gemini/AGENTS.md
    cp ~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md ~/.config/ngdtin979-rule/AGY_VILAO_PROXY.md ~/.config/ngdtin979-rule/MEMORY_TEMPLATE.md ~/.gemini/config/rules/
    cp ~/.config/ngdtin979-rule/skills/vilao-api/SKILL.md ~/.gemini/config/skills/vilao-api/SKILL.md
-   rm -f ~/.gemini/GEMINI.md ~/.gemini/config/GEMINI.md ~/.gemini/config/rules/AGY_4GAUTO_PROXY.md ~/.gemini/config/rules/AGY_CKEY_PROXY.md
+   rm -f ~/.gemini/GEMINI.md ~/.gemini/config/GEMINI.md
    wc -c ~/.gemini/AGENTS.md
    ```
    - Kiểm tra `wc -c ~/.gemini/AGENTS.md` phải `<= 24000` byte.
-   - Dọn thư mục skill cũ nếu còn từ phiên bản trước: `[ -d ~/.gemini/config/skills/ckey-api ] && rm -r ~/.gemini/config/skills/ckey-api; [ -d ~/.gemini/config/skills/4gauto-api ] && rm -r ~/.gemini/config/skills/4gauto-api`
    ```powershell
    $RuleRepo = Join-Path $env:USERPROFILE ".config\ngdtin979-rule"
    $GeminiDir = Join-Path $env:USERPROFILE ".gemini"
@@ -99,7 +97,7 @@ Chạy lại **Bước 0** sau khi clone hoặc pull xong.
        Copy-Item (Join-Path $RuleRepo $RuleFile) (Join-Path $GeminiDir "config\rules") -Force
    }
    Copy-Item (Join-Path $RuleRepo "skills\vilao-api\SKILL.md") (Join-Path $GeminiDir "config\skills\vilao-api\SKILL.md") -Force
-   foreach ($LegacyFile in @("GEMINI.md", "config\GEMINI.md", "config\rules\AGY_4GAUTO_PROXY.md", "config\rules\AGY_CKEY_PROXY.md")) {
+   foreach ($LegacyFile in @("GEMINI.md", "config\GEMINI.md")) {
        Remove-Item (Join-Path $GeminiDir $LegacyFile) -Force -ErrorAction SilentlyContinue
    }
    $AgentsBytes = (Get-Item (Join-Path $GeminiDir "AGENTS.md")).Length
@@ -107,12 +105,6 @@ Chạy lại **Bước 0** sau khi clone hoặc pull xong.
    if ($AgentsBytes -gt 24000) {
        Write-Error "AGENTS.md vuot 24000 byte: $AgentsBytes"
        exit 1
-   }
-   foreach ($LegacySkillName in @("ckey-api", "4gauto-api")) {
-       $LegacySkillDir = Join-Path $GeminiDir "config\skills\$LegacySkillName"
-       if (Test-Path $LegacySkillDir) {
-           Remove-Item -Recurse -Force $LegacySkillDir
-       }
    }
    ```
 2. Hợp nhất an toàn `"usageIndicators": ["context"]` vào `~/.gemini/antigravity-cli/settings.json` (giữ nguyên đăng nhập tài khoản Google, `model`, `orchestrator` và `trustedWorkspaces`, tuyệt đối không ghi đè `modelProvider` vào tệp gốc này).
@@ -164,15 +156,12 @@ Luôn cài đặt đầy đủ bộ script di động (`$HOME`-based, 0 dòng tr
    ```
    - `agy-vilao.cmd` tự tìm `..\share\agy-vilao-proxy\agy-vilao.ps1`, nên hai thư mục đích phải đúng như trên.
    - Bảo đảm `%USERPROFILE%\.local\bin` nằm trong `PATH`, sau đó kiểm tra bằng `agy-vilao key-status`.
-5. Nếu chạy trên Android Termux + Ubuntu PRoot (`/data/data/com.termux/files/home` tồn tại):
-   - Tạo cầu nối `/data/data/com.termux/files/home/bin/agy-vilao` (`chmod 755`, 0 dòng trắng) theo `ANTIGRAVITY_SETUP.md`.
-   - Nếu `/sdcard` ghi được, đồng bộ tài liệu, `skills/vilao-api/SKILL.md` và `scripts/agy_vilao_ctl.sh` vào `/sdcard/ngdtin979-rule/` (tuyệt đối không chép `env` hay key ra `/sdcard`).
 
 ## Tên lệnh theo nền tảng (áp dụng cho Bước 4 đến Bước 6)
 
 Hai nền tảng gọi cùng một lệnh bằng hai tệp khác nhau. Dùng đúng dòng của nền tảng đang chạy:
 
-- **Linux, macOS, Termux:** `~/.local/bin/agy-vilao <lệnh>` (bash script, cài ở Bước 3 mục 1).
+- **Linux, macOS:** `~/.local/bin/agy-vilao <lệnh>` (bash script, cài ở Bước 3 mục 1).
 - **Windows PowerShell 5.1:** `agy-vilao <lệnh>` (`%USERPROFILE%\.local\bin\agy-vilao.cmd`, cài ở Bước 3 mục 4; `%USERPROFILE%\.local\bin` phải nằm trong `PATH`).
 
 Trên Windows **không tồn tại** tệp `~/.local/bin/agy-vilao`, chỉ có `agy-vilao.cmd`. Chép nguyên dòng bash của Linux sang Windows sẽ lỗi `No such file or directory` với exit 127. Đã đo trên máy Windows thật ngày 2026-12-21: `posix_wrapper_present=no`, `step5_bash_exit=127`; cùng lệnh qua `.cmd` trả về `KEY_STATUS: configured` và `MODELS_COUNT` thực tế.

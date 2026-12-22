@@ -31,8 +31,7 @@ for REQUIRED_FILE in \
   "${REPO_ROOT}/scripts/agy-vilao.ps1" \
   "${REPO_ROOT}/scripts/agy-vilao.cmd" \
   "${REPO_ROOT}/scripts/agy_vilao_proxy.py" \
-  "${REPO_ROOT}/scripts/vilao_models_filler.py" \
-  "${REPO_ROOT}/scripts/agy_vilao_ctl.sh" ; do
+  "${REPO_ROOT}/scripts/vilao_models_filler.py" ; do
   if [ -f "${REQUIRED_FILE}" ]; then
     pass "preflight source exists $(basename "${REQUIRED_FILE}")"
   else
@@ -177,9 +176,7 @@ assert entry["modelName"] == "gemini-api://opc/deepseek-v4.1-flash"
 assert entry["modelFeatures"]["supportsImages"] is False
 assert entry["modelFeatures"]["supportsToolCalls"] is True
 class DummyServer:
-    lite_model = ""
-    flash_model = ""
-    pro_model = ""
+    pass
 extra_models = filler.parse_extra_models(json.dumps([{"id": "bfly/gemini-3.8-flash", "context": 262144, "model_options": {"supports_tools": True}}]))
 assert [item["id"] for item in extra_models] == ["bfly/gemini-3.8-flash"], extra_models
 assert extra_models[0]["source"] == "extra"
@@ -190,12 +187,27 @@ assert extra_slug == "bfly/gemini-3.8-flash"
 assert extra_entry["modelName"] == "gemini-api://bfly/gemini-3.8-flash"
 assert extra_entry["maxTokens"] == 256000
 cache_file = os.path.join(home_dir, ".config", "agy-vilao-proxy", "models_cache.json")
+mixed_catalog = [
+    sample_item,
+    {
+        "id": "bfly/gemini-3.8-flash",
+        "provider_prefix": "bfly",
+        "model_type": "text",
+        "pricing_mode": "token",
+        "active": True,
+        "model_options": {"supports_tools": True, "supports_vision": True},
+    },
+]
 with open(cache_file, "w", encoding="utf-8") as fh:
-    json.dump({"selected_models": [sample_item]}, fh)
+    json.dump({"selected_models": mixed_catalog}, fh)
 proxy.DEFAULT_CACHE_PATH = cache_file
+proxy.CATALOG_CACHE["mtime"] = -1.0
 clean_path, resolved_model, orig = proxy.resolve_request_route("/v1beta/models/opc%2Fdeepseek-v4.1-flash:streamGenerateContent?alt=sse", DummyServer())
 assert resolved_model == "opc/deepseek-v4.1-flash", (clean_path, resolved_model)
 assert orig == ""
+alias_path, alias_pro, alias_orig = proxy.resolve_request_route("/v1beta/models/gemini-3.1-pro-high:streamGenerateContent?alt=sse", DummyServer())
+assert alias_pro == "opc/deepseek-v4.1-flash", (alias_path, alias_pro)
+assert alias_orig == "gemini-3.1-pro-high"
 PYEOF
 if [ $? -eq 0 ]; then
   pass "vilao filler and proxy handle Vilao model IDs and options cleanly"
@@ -272,6 +284,43 @@ if grep -qi 'exit 127' "${REPO_ROOT}/BOOTSTRAP.md" ; then
   pass "BOOTSTRAP.md records the measured 127 failure that the Windows form prevents"
 else
   fail "BOOTSTRAP.md does not record the measured failure mode"
+fi
+echo "--- regression guard: legacy refs and Termux agy ctl must stay absent ---"
+if [ -e "${REPO_ROOT}/scripts/agy_vilao_ctl.sh" ]; then
+  fail "scripts/agy_vilao_ctl.sh should have been removed"
+else
+  pass "scripts/agy_vilao_ctl.sh is absent"
+fi
+if grep -q "AGY_VILAO_EXTRA_MODELS" "${REPO_ROOT}/scripts/agy-vilao.ps1" && ! grep -q "AGY_VILAO_FALLBACK_MODELS" "${REPO_ROOT}/scripts/agy-vilao.ps1"; then
+  pass "agy-vilao.ps1 supports AGY_VILAO_EXTRA_MODELS without legacy fallback model vars"
+else
+  fail "agy-vilao.ps1 optional env vars are out of sync"
+fi
+STALE_REFS=$(grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode" \
+  "${REPO_ROOT}/AGENTS.md" "${REPO_ROOT}/ANTIGRAVITY_SETUP.md" "${REPO_ROOT}/AGY_VILAO_PROXY.md" \
+  "${REPO_ROOT}/BOOTSTRAP.md" "${REPO_ROOT}/MEMORY.md" "${REPO_ROOT}/MEMORY_TEMPLATE.md" \
+  "${REPO_ROOT}/README.md" "${REPO_ROOT}/skills" "${REPO_ROOT}/scripts" \
+  --exclude-dir="__pycache__" | wc -l || true)
+if [ "${STALE_REFS}" -eq 0 ]; then
+  pass "zero legacy provider or Termux/PRoot agy references across shipped files"
+else
+  fail "found ${STALE_REFS} stale legacy or Termux/PRoot agy references"
+fi
+BLANK_FAILURES=0
+for CODE_FILE in \
+  "${REPO_ROOT}/scripts/agy-vilao" \
+  "${REPO_ROOT}/scripts/agy-vilao.ps1" \
+  "${REPO_ROOT}/scripts/agy-vilao.cmd" \
+  "${REPO_ROOT}/scripts/agy_vilao_proxy.py" \
+  "${REPO_ROOT}/scripts/vilao_models_filler.py" \
+  "${REPO_ROOT}/tests/test_bootstrap.sh" ; do
+  if [ "$(grep -c '^[[:space:]]*$' "${CODE_FILE}" || true)" -ne 0 ]; then
+    fail "blank line found in ${CODE_FILE}"
+    BLANK_FAILURES=$((BLANK_FAILURES + 1))
+  fi
+done
+if [ "${BLANK_FAILURES}" -eq 0 ]; then
+  pass "zero blank lines in all shipped code and test files"
 fi
 echo "--- result ---"
 if [ "${FAILURES}" -eq 0 ]; then

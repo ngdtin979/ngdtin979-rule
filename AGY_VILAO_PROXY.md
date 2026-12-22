@@ -17,7 +17,7 @@ Tai lieu nay huong dan thiet lap **Antigravity CLI (`agy`)** ket noi toi **Vilao
   1. **Dong bo toan bo `/v1/models` tren key, khong loc:** `vilao_models_filler.py` lay **tat ca** model ma `<VILAO_UPSTREAM_BASE>/v1/models` tra ve (bao gom `id` dang `prefix/model-id`, `provider_prefix`, `model_type`, `pricing_mode`, `model_options`), giu nguyen ten goc (`label = id`, `modelName = gemini-api://<id>`). So luong model phu thuoc truc tiep vao cac model da subscribe trong API key (hoac combo dinh tuyen) tren Vilao Console; neu key chua subscribe model nao thi `/v1/models` tra ve `0`.
   2. **Tu dong chen `gemini-api://` cho `--model`:** Wrapper `agy-vilao` tu dong truyen `--model` mac dinh khi khoi dong va tu dong them `gemini-api://` neu nguoi dung truyen `--model <ten-model>` bat ky.
   3. **Dich giao thuc Gemini <-> OpenAI (`/v1/chat/completions`):** Proxy noi bo `127.0.0.1:18789` chuyen `x-goog-api-key` -> `Authorization: Bearer <VILAO_API_KEY>`, xu ly `:countTokens` cuc bo, giai ma `%2F` cho model co dau `/`, chuyen `systemInstruction`, `contents`, `functionCall`/`functionResponse`, `tools` (`parametersJsonSchema` -> `parameters` chuan OpenAI), tu dong bo tham so khong tuong thich (`stream_options`, `response_format`, `max_tokens`, `temperature`, `top_p`) khi upstream bao HTTP 400, va stream SSE OpenAI (`delta.content`, `delta.tool_calls`, `reasoning_content`, `usage`) ve dung dinh dang Gemini SSE cho `agy`.
-  4. **Chong ngat quang & failover:** Loc dong non-data tren luong SSE, ho tro cooldown `429` va failover cung ho model trong `selected_models`, thong ke chi tiet tai `/stats` va `agy-vilao stats`.
+  4. **Chong ngat quang & phuc hoi ket noi:** Loc dong non-data tren luong SSE, connection pooling toi upstream, tu dong bo tham so khong tuong thich khi gap HTTP 400, retry co backoff & deadline cho `429`/`502`/`503`/`504`, cooldown `429` theo model, kiem tra ket thuc stream nghiem ngat, va thong ke chi tiet tai `/stats` va `agy-vilao stats`.
 
 ## 2. Luu & Quan ly API Key An toan (`chmod 600` & `/vilao-api`)
 
@@ -47,7 +47,6 @@ AGY_VILAO_EXTRA_MODELS='[{"id":"bfly/gemini-3.8-flash","provider_prefix":"bfly",
 - `~/.local/share/agy-vilao-proxy/vilao_models_filler.py`: Dong bo toan bo danh sach ma `<VILAO_UPSTREAM_BASE>/v1/models` tra ve vao `~/.config/agy-vilao-proxy/settings.json` (khong loc, giu nguyen ten model goc).
 - `~/.local/share/agy-vilao-proxy/agy_vilao_proxy.py`: Proxy HTTP/1.1 chunked SSE chay tren `127.0.0.1:18789`, ho tro ca OpenAI `/v1/chat/completions` lan Gemini `/v1beta/models/...` voi `Authorization: Bearer`.
 - `~/.local/bin/agy-vilao` (hoac `agy-vilao.cmd` + `agy-vilao.ps1` tren Windows): Wrapper di dong tu dong sync `/v1/models`, tu dong resolve `--model` sang `gemini-api://`, mac dinh them `--dangerously-skip-permissions`, va tu dong bat/tat proxy noi bo.
-- `/sdcard/ngdtin979-rule/scripts/agy_vilao_ctl.sh`: Script dieu khien dung chung cho ca Termux goc lan Ubuntu PRoot.
 
 ## 4. Lenh Su dung & Kiem chung
 
