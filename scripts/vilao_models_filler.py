@@ -16,7 +16,7 @@ DEFAULT_UPSTREAM_BASE = "https://api.vilao.ai"
 DEFAULT_MAX_CONTEXT = 256000
 MIN_MAX_CONTEXT = 64000
 MAX_MAX_CONTEXT = 1000000
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 def load_env_file(env_path):
     values = {}
     if not os.path.isfile(env_path):
@@ -85,6 +85,32 @@ def infer_family(model_id):
         if family in lowered:
             return family
     return "other"
+def parse_extra_models(raw_value):
+    if not raw_value:
+        return []
+    try:
+        parsed = json.loads(raw_value)
+    except ValueError as err:
+        print(f"WARNING: AGY_VILAO_EXTRA_MODELS is not valid JSON ({err}); ignoring it.", file=sys.stderr)
+        return []
+    raw_items = parsed.get("models") if isinstance(parsed, dict) else parsed
+    if not isinstance(raw_items, list):
+        print("WARNING: AGY_VILAO_EXTRA_MODELS must be a list of model objects; ignoring it.", file=sys.stderr)
+        return []
+    extra_models = []
+    for raw_item in raw_items:
+        if isinstance(raw_item, str):
+            raw_item = {"id": raw_item}
+        if not isinstance(raw_item, dict):
+            continue
+        model_id = str(raw_item.get("id") or "").strip()
+        if not model_id:
+            continue
+        item = dict(raw_item)
+        item["id"] = model_id
+        item["source"] = "extra"
+        extra_models.append(item)
+    return extra_models
 def build_custom_model_entry(item, max_context_cap):
     model_id = item["id"]
     raw_context = int(item.get("context") or 0)
@@ -159,7 +185,15 @@ def write_json_atomic(path, payload):
         json.dump(payload, handle, indent=2, ensure_ascii=False)
         handle.write("\n")
     os.replace(tmp_path, path)
-def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, expected_max_context, expected_upstream):
+def count_configured_models(settings_path):
+    try:
+        with open(settings_path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception:
+        return 0
+    custom = (data.get("customModelsConfig") or {}).get("customModels") or {}
+    return len(custom) if isinstance(custom, dict) else 0
+def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, expected_max_context, expected_upstream, expected_extra_model_ids=None):
     if max_age_seconds <= 0 or not os.path.isfile(cache_path) or not os.path.isfile(output_settings_path):
         return False
     try:
@@ -170,6 +204,8 @@ def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, ex
         if int(cache.get("max_context_cap") or 0) != int(expected_max_context):
             return False
         if normalize_upstream_root(cache.get("upstream_base", "")) != expected_upstream:
+            return False
+        if expected_extra_model_ids is not None and list(cache.get("extra_model_ids") or []) != list(expected_extra_model_ids):
             return False
         generated_at = float(cache.get("generated_at", 0))
         if now_ts - generated_at > max_age_seconds:
@@ -228,19 +264,17 @@ def main():
     parser.add_argument("--cache-file", default=DEFAULT_CACHE_PATH)
     parser.add_argument("--base-settings", default=DEFAULT_BASE_SETTINGS)
     parser.add_argument("--upstream", default="")
-    parser.add_argument("--limit", type=int, default=0)
-    parser.add_argument("--family", default="")
     parser.add_argument("--max-context", type=int, default=0)
     parser.add_argument("--refresh-if-stale", type=int, default=0)
     parser.add_argument("--fast-sync", action="store_true")
-    parser.add_argument("--include-all", action="store_true")
     parser.add_argument("--print-table", action="store_true")
     parser.add_argument("--write-report", default="")
+    parser.add_argument("--allow-empty", action="store_true")
     args = parser.parse_args()
     now_ts = time.time()
     max_context_cap = resolve_max_context(args.max_context, args.env_file)
     upstream_base = resolve_upstream_base(args.upstream, args.env_file)
-    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap, upstream_base):
+    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap, upstream_base, [item["id"] for item in parse_extra_models(resolve_setting_with_fallback("AGY_VILAO_EXTRA_MODELS", "", load_env_file(args.env_file)))]):
         if args.print_table or args.write_report:
             with open(args.cache_file, "r", encoding="utf-8") as handle:
                 cached = json.load(handle)
@@ -292,6 +326,38 @@ def main():
             "pricing": raw.get("pricing") or {},
             "family": infer_family(model_id),
         })
+    for extra_item in parse_extra_models(resolve_setting_with_fallback("AGY_VILAO_EXTRA_MODELS", "", load_env_file(args.env_file))):
+        if extra_item["id"] in seen_ids:
+            continue
+        seen_ids.add(extra_item["id"])
+        extra_model_options = extra_item.get("model_options")
+        selected_models.append({
+            "id": extra_item["id"],
+            "model_id": str(extra_item.get("model_id") or extra_item["id"].split("/")[-1]).strip(),
+            "provider_prefix": str(extra_item.get("provider_prefix") or extra_item["id"].split("/")[0]).strip(),
+            "model_type": str(extra_item.get("model_type") or "text").strip().lower(),
+            "pricing_mode": str(extra_item.get("pricing_mode") or "").strip().lower(),
+            "active": extra_item.get("active") is not False,
+            "model_options": extra_model_options if isinstance(extra_model_options, dict) else {},
+            "context": int(extra_item.get("context") or 0),
+            "max_output": int(extra_item.get("max_output") or 0),
+            "owned_by": str(extra_item.get("owned_by") or "").strip(),
+            "supported_endpoint_types": [],
+            "pricing": extra_item.get("pricing") or {},
+            "family": infer_family(extra_item["id"]),
+            "source": "extra",
+        })
+    if not selected_models and not args.allow_empty:
+        existing_count = count_configured_models(args.output_settings)
+        if existing_count > 0:
+            print(
+                f"ERROR: {models_url} returned 0 models while {existing_count} models are already configured. "
+                f"Keeping {args.output_settings} and {args.cache_file} unchanged so the model list survives a bad "
+                "response. Check token permissions/group on the provider, then re-run sync. "
+                "Pass --allow-empty to overwrite anyway.",
+                file=sys.stderr,
+            )
+            return 2
     settings_payload = build_settings_payload(selected_models, args.base_settings, args.output_settings, max_context_cap)
     write_json_atomic(args.output_settings, settings_payload)
     cache_payload = {
@@ -299,6 +365,7 @@ def main():
         "generated_at": now_ts,
         "max_context_cap": max_context_cap,
         "upstream_base": upstream_base,
+        "extra_model_ids": [item["id"] for item in selected_models if item.get("source") == "extra"],
         "total_v1_models": len(selected_models),
         "selected_models": selected_models,
     }

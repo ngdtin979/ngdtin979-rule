@@ -34,6 +34,13 @@ AGY_VILAO_PROXY_PORT="18789"
 - Kiem tra trang thai key: `/vilao-api status` hoac `agy-vilao key-status`.
 - Xoa key: `/vilao-api clear` hoac `agy-vilao clear-key`.
 - Luu y loi tu Vilao: `401` (key sai/thieu), `402` (so du vi bang 0), `403` (model chua duoc subscribe vao key tren Vilao Console -> LLM -> API Keys -> Subscriptions).
+- Model ngoai `/v1/models`: mot so model (vd `bfly/gemini-3.8-flash`) goi duoc qua API nhung chua duoc subscribe nen khong xuat hien trong `/v1/models`, va `sync` se khong tu them. Khai bao chung bang `AGY_VILAO_EXTRA_MODELS` (JSON, giu trong `env`) de `sync` gop vao `settings.json` ma khong bi ghi de:
+
+```bash
+AGY_VILAO_EXTRA_MODELS='[{"id":"bfly/gemini-3.8-flash","provider_prefix":"bfly","model_id":"gemini-3.8-flash","model_type":"text","pricing_mode":"token","context":262144,"max_output":65536,"model_options":{"supports_vision":true,"supports_tools":true}}]'
+```
+
+  Moi phan tu la mot object voi `id` dang `prefix/model-id` (bat buoc); `context`, `max_output`, `model_options`, `provider_prefix`, `model_id`, `model_type`, `pricing_mode`, `pricing` la tuy chon. `context` phai la gia tri do duoc bang request that (xem muc 4.2), khong suy doan. Model bị trung `id` voi `/v1/models` thi ban upstream duoc uu tien.
 
 ## 3. Cac Tep Thuc thi (Nguon chuan tai `~/.config/ngdtin979-rule/scripts/`)
 
@@ -62,3 +69,16 @@ Hai lenh nay tra loi hai cau hoi khac nhau. Dung sai lenh se dan den ket luan sa
 - **`agy-vilao models` KHONG dung de kiem chung sync.** Lenh nay chay `agy --no-server --settings <file> models`, va `agy` luon tron **danh muc model tich hop cua chinh no** (`gemini-4-neon-*`, `gemini-4-carbon-*`, `gemini-4-hydrogen-*`, `gemini-4-argon-*`, `gemini-3.x-flash-*`, `gemini-3.1-pro-*`) vao ket qua truoc khi in ra. Danh muc tich hop nay khong phu thuoc proxy, khong phu thuoc API key va khong phu thuoc upstream, nen **danh sach khong bao gio rong** du proxy da chet va key da sai. Chi cac dong trung ten voi model upstream moi la model that su goi duoc qua proxy.
 
 Ket luan thuc hanh: muon biet upstream that su co gi thi doc `MODELS_COUNT` trong `key-status`, hoac goi thang `/v1beta/models` tren proxy dang chay. Muon biet `agy` se chap nhan ten model nao thi dung `models`, nhung phai nho phan lon ket qua la model tich hop khong dat toi upstream.
+
+### 4.2 Do gioi han context cua mot model (bang chung thuc te)
+
+Khi can khai bao `context` cho `AGY_VILAO_EXTRA_MODELS`, do bang request that thay vi suy doan tu bang gia hay ten model. Gui mot prompt co do dai xap xi nguong can kiem tra voi `max_tokens` nho; `HTTP 200` la con trong cua so context, `HTTP 413` voi `CONTEXT_LENGTH_EXCEEDED` la da vuot:
+
+```bash
+KEY=$(grep VILAO_API_KEY ~/.config/agy-vilao-proxy/env | cut -d= -f2 | tr -d '"')
+N=262144
+BODY=$(python3 -c "import json;print(json.dumps({'model':'bfly/gemini-3.8-flash','messages':[{'role':'user','content':'x'*$N}],'max_tokens':1}))")
+printf '%s' "$BODY" | curl -sS -o /tmp/ctx_probe.json -w 'HTTP:%{http_code}\n' --max-time 300 -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d @- https://api.vilao.ai/v1/chat/completions
+```
+
+Ket qua da do cho `bfly/gemini-3.8-flash`: `131072`, `200000`, `262144` -> `HTTP 200`; `524288`, `1000000` -> `HTTP 413 CONTEXT_LENGTH_EXCEEDED`. Vi vay `context` dung la `262144`.

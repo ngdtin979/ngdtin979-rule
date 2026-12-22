@@ -180,6 +180,15 @@ class DummyServer:
     lite_model = ""
     flash_model = ""
     pro_model = ""
+extra_models = filler.parse_extra_models(json.dumps([{"id": "bfly/gemini-3.8-flash", "context": 262144, "model_options": {"supports_tools": True}}]))
+assert [item["id"] for item in extra_models] == ["bfly/gemini-3.8-flash"], extra_models
+assert extra_models[0]["source"] == "extra"
+assert filler.parse_extra_models("not json") == []
+assert filler.parse_extra_models("[\"opc/only-an-id\"]")[0]["id"] == "opc/only-an-id"
+extra_slug, extra_entry = filler.build_custom_model_entry(extra_models[0], 256000)
+assert extra_slug == "bfly/gemini-3.8-flash"
+assert extra_entry["modelName"] == "gemini-api://bfly/gemini-3.8-flash"
+assert extra_entry["maxTokens"] == 256000
 cache_file = os.path.join(home_dir, ".config", "agy-vilao-proxy", "models_cache.json")
 with open(cache_file, "w", encoding="utf-8") as fh:
     json.dump({"selected_models": [sample_item]}, fh)

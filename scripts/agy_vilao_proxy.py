@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import email.utils
+import http.client
 import http.server
 import json
 import os
@@ -7,6 +8,7 @@ import random
 import re
 import signal
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -22,8 +24,9 @@ DEFAULT_PORT = 18789
 DEFAULT_UPSTREAM_TIMEOUT = 300
 DEFAULT_COOLDOWN_SECONDS = 60
 DEFAULT_MAX_RETRY_WAIT = 45
+DEFAULT_RETRY_DEADLINE_SECONDS = 10
 DEFAULT_MIN_INTERVAL_MS = 0
-MAX_FAILOVER_CANDIDATES = 4
+MAX_400_STRIP_DEPTH = 2
 RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
 TRANSIENT_BACKOFF_SECONDS = (1.5, 3.5)
 RATE_LIMIT_BACKOFF_SECONDS = (4.0, 10.0, 20.0)
@@ -45,8 +48,10 @@ STATS = {
     "requests_ok": 0,
     "requests_error": 0,
     "requests_retried": 0,
+    "retry_deadline_exceeded": 0,
     "rate_limit_waits": 0,
     "sse_comments_filtered": 0,
+    "streams_truncated": 0,
     "openai_translations": 0,
     "total_cost_vnd": 0.0,
     "cached_tokens_total": 0,
@@ -71,6 +76,95 @@ COOLDOWN_LOCK = threading.Lock()
 MODEL_COOLDOWNS = {}
 PACING_LOCK = threading.Lock()
 MODEL_LAST_REQUEST = {}
+UPSTREAM_POOL_LOCK = threading.Lock()
+UPSTREAM_IDLE_POOL = {}
+def parse_upstream_origin(upstream_base):
+    parsed = urllib.parse.urlsplit(upstream_base)
+    scheme = (parsed.scheme or "https").lower()
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if scheme == "https" else 80)
+    return scheme, host, port
+def build_upstream_ssl_context():
+    return ssl.create_default_context()
+class PooledUpstreamResponse:
+    def __init__(self, connection, response, origin_key):
+        self.connection = connection
+        self.response = response
+        self.origin_key = origin_key
+        self.status = response.status
+        self.headers = response.headers
+        self.closed = False
+    def read(self, amount=None):
+        try:
+            if amount is None:
+                return self.response.read()
+            return self.response.read(amount)
+        except Exception:
+            self.discard()
+            raise
+    def readline(self, limit=-1):
+        try:
+            return self.response.readline(limit)
+        except Exception:
+            self.discard()
+            raise
+    def discard(self):
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            self.connection.close()
+        except Exception:
+            pass
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            self.response.close()
+        except Exception:
+            pass
+        release_upstream_connection(self.origin_key, self.connection)
+def create_upstream_connection(origin_key):
+    scheme, host, port = parse_upstream_origin(origin_key)
+    if scheme == "https":
+        return http.client.HTTPSConnection(host, port, timeout=DEFAULT_UPSTREAM_TIMEOUT, context=build_upstream_ssl_context())
+    return http.client.HTTPConnection(host, port, timeout=DEFAULT_UPSTREAM_TIMEOUT)
+def acquire_upstream_connection(origin_key):
+    with UPSTREAM_POOL_LOCK:
+        pooled = UPSTREAM_IDLE_POOL.get(origin_key) or []
+        if pooled:
+            return pooled.pop()
+    return create_upstream_connection(origin_key)
+def upstream_connection_is_alive(connection):
+    sock = getattr(connection, "sock", None)
+    return sock is not None
+def release_upstream_connection(origin_key, connection):
+    if not upstream_connection_is_alive(connection):
+        try:
+            connection.close()
+        except Exception:
+            pass
+        return
+    with UPSTREAM_POOL_LOCK:
+        pooled = UPSTREAM_IDLE_POOL.setdefault(origin_key, [])
+        if len(pooled) < 4:
+            pooled.append(connection)
+            return
+    try:
+        connection.close()
+    except Exception:
+        pass
+def discard_upstream_pool():
+    with UPSTREAM_POOL_LOCK:
+        pooled = list(UPSTREAM_IDLE_POOL.values())
+        UPSTREAM_IDLE_POOL.clear()
+    for connections in pooled:
+        for connection in connections:
+            try:
+                connection.close()
+            except Exception:
+                pass
 def parse_bool_flag(raw_value, default_value):
     text = str(raw_value or "").strip().lower()
     if not text:
@@ -80,6 +174,8 @@ def parse_bool_flag(raw_value, default_value):
     if text in ("1", "true", "yes", "on"):
         return True
     return default_value
+def strict_stream_termination_enabled():
+    return parse_bool_flag(os.environ.get("AGY_VILAO_STRICT_STREAM_TERMINATION", "1"), True)
 def parse_clamped_int(raw_value, default_value, min_value, max_value):
     try:
         parsed = int(str(raw_value or "").strip())
@@ -138,11 +234,8 @@ def resolve_config():
     failover_enabled = parse_bool_flag(resolve_setting("AGY_VILAO_FAILOVER", file_values, "1", "AGY_CKEY_FAILOVER"), True)
     cooldown_seconds = parse_clamped_int(resolve_setting("AGY_VILAO_COOLDOWN_SECONDS", file_values, str(DEFAULT_COOLDOWN_SECONDS), "AGY_CKEY_COOLDOWN_SECONDS"), DEFAULT_COOLDOWN_SECONDS, 5, 300)
     max_retry_wait = parse_clamped_int(resolve_setting("AGY_VILAO_MAX_RETRY_WAIT", file_values, str(DEFAULT_MAX_RETRY_WAIT), "AGY_CKEY_MAX_RETRY_WAIT"), DEFAULT_MAX_RETRY_WAIT, 5, 120)
+    retry_deadline_seconds = parse_clamped_int(resolve_setting("AGY_VILAO_RETRY_DEADLINE_SECONDS", file_values, str(DEFAULT_RETRY_DEADLINE_SECONDS)), DEFAULT_RETRY_DEADLINE_SECONDS, 0, 120)
     min_interval_ms = parse_clamped_int(resolve_setting("AGY_VILAO_MIN_INTERVAL_MS", file_values, str(DEFAULT_MIN_INTERVAL_MS), "AGY_CKEY_MIN_INTERVAL_MS"), DEFAULT_MIN_INTERVAL_MS, 0, 10000)
-    fallback_models = parse_model_list(resolve_setting("AGY_VILAO_FALLBACK_MODELS", file_values, "", "AGY_CKEY_FALLBACK_MODELS"))
-    lite_model = resolve_setting("AGY_VILAO_LITE_MODEL", file_values, "", "AGY_CKEY_LITE_MODEL")
-    flash_model = resolve_setting("AGY_VILAO_FLASH_MODEL", file_values, "", "AGY_CKEY_FLASH_MODEL")
-    pro_model = resolve_setting("AGY_VILAO_PRO_MODEL", file_values, "", "AGY_CKEY_PRO_MODEL")
     return {
         "api_key": api_key,
         "upstream_base": upstream,
@@ -153,12 +246,56 @@ def resolve_config():
         "failover_enabled": failover_enabled,
         "cooldown_seconds": cooldown_seconds,
         "max_retry_wait": max_retry_wait,
+        "retry_deadline_seconds": retry_deadline_seconds,
         "min_interval_ms": min_interval_ms,
-        "fallback_models": fallback_models,
-        "lite_model": lite_model,
-        "flash_model": flash_model,
-        "pro_model": pro_model,
     }
+def coerce_max_output_tokens(value):
+    try:
+        return min(max(int(value), 1), 65536)
+    except (TypeError, ValueError):
+        return None
+def read_request_body(handler, max_bytes=64 * 1024 * 1024):
+    transfer_encoding = str(handler.headers.get("Transfer-Encoding", "")).lower()
+    if "chunked" in transfer_encoding:
+        body = bytearray()
+        while True:
+            size_line = handler.rfile.readline(65537)
+            if not size_line:
+                break
+            size_token = size_line.split(b";", 1)[0].strip()
+            try:
+                chunk_size = int(size_token, 16)
+            except ValueError:
+                raise ValueError(f"invalid chunk size: {size_token[:20]!r}")
+            if chunk_size == 0:
+                while True:
+                    trailer = handler.rfile.readline(65537)
+                    if trailer in (b"\r\n", b"\n", b""):
+                        break
+                break
+            if len(body) + chunk_size > max_bytes:
+                raise ValueError("request body too large")
+            remaining = chunk_size
+            while remaining > 0:
+                block = handler.rfile.read(remaining)
+                if not block:
+                    raise ValueError("truncated chunked request body")
+                body.extend(block)
+                remaining -= len(block)
+            handler.rfile.read(2)
+        return bytes(body)
+    raw_length = str(handler.headers.get("Content-Length", "")).strip()
+    if not raw_length:
+        return b"{}"
+    try:
+        length = int(raw_length)
+    except ValueError:
+        raise ValueError(f"invalid Content-Length: {raw_length[:20]!r}")
+    if length <= 0:
+        return b"{}"
+    if length > max_bytes:
+        raise ValueError("request body too large")
+    return handler.rfile.read(length)
 def infer_family_from_id(model_id):
     lowered = str(model_id or "").lower()
     if "hy4" in lowered or "hunyuan" in lowered:
@@ -215,24 +352,24 @@ def load_catalog_snapshot():
         CATALOG_CACHE["model_map"] = model_map
         return dict(CATALOG_CACHE)
 def resolve_alias_for_tier(tier, server):
-    if tier == "lite":
-        explicit = server.lite_model or server.flash_model
-    elif tier == "flash":
-        explicit = server.flash_model or server.lite_model
-    else:
-        explicit = server.pro_model
-    if explicit:
-        return explicit
     return load_catalog_snapshot().get(tier, "")
+def is_unsafe_model_id(model_id):
+    if not model_id:
+        return True
+    if ".." in model_id or model_id.startswith("/"):
+        return True
+    return any(ord(char) < 32 or ord(char) == 127 for char in model_id)
 def resolve_request_route(clean_path, server):
     match = re.match(r"^(/v1beta/models/)([^:?]+)(.*)$", clean_path)
     if not match:
         return clean_path, "", ""
     prefix, raw_model, suffix = match.groups()
     decoded_model = urllib.parse.unquote(raw_model)
+    if is_unsafe_model_id(decoded_model):
+        return clean_path, "", ""
     snapshot = load_catalog_snapshot()
     if decoded_model in snapshot.get("model_map", {}) or "/" in decoded_model:
-        return f"{prefix}{decoded_model}{suffix}", decoded_model, ""
+        return f"{prefix}{raw_model}{suffix}", decoded_model, ""
     lowered = decoded_model.lower()
     if lowered.startswith("gemini-"):
         if "lite" in lowered:
@@ -242,6 +379,10 @@ def resolve_request_route(clean_path, server):
         else:
             tier = "pro"
         resolved_model = resolve_alias_for_tier(tier, server)
+        if not resolved_model:
+            fallback_model = next(iter(snapshot.get("model_map", {})), "")
+            print(f"[agy-vilao-proxy] WARNING alias tier={tier} requested={decoded_model} catalog=none using={fallback_model or '<none>'}", file=sys.stderr, flush=True)
+            resolved_model = fallback_model
         if resolved_model:
             return f"{prefix}{resolved_model}{suffix}", resolved_model, decoded_model
     return clean_path, decoded_model, ""
@@ -267,29 +408,7 @@ def replace_model_in_path(clean_path, new_model):
 def build_failover_candidates(primary_model, server):
     if not primary_model:
         return []
-    candidates = [primary_model]
-    if not server.failover_enabled:
-        return candidates
-    for configured_model in server.fallback_models:
-        if configured_model not in candidates:
-            candidates.append(configured_model)
-        if len(candidates) >= MAX_FAILOVER_CANDIDATES:
-            return candidates
-    snapshot = load_catalog_snapshot()
-    primary_family = infer_family_from_id(primary_model)
-    for item in snapshot.get("selected_models", []):
-        entry_id = str(item.get("id") or "").strip()
-        if not entry_id or entry_id in candidates:
-            continue
-        if item.get("active", True) is False:
-            continue
-        if item.get("model_type", "text") not in ("", "text"):
-            continue
-        if infer_family_from_id(entry_id) == primary_family:
-            candidates.append(entry_id)
-            if len(candidates) >= MAX_FAILOVER_CANDIDATES:
-                return candidates
-    return candidates
+    return [primary_model]
 def get_cooldown_remaining(model_name, now_ts=None):
     current_ts = time.time() if now_ts is None else now_ts
     with COOLDOWN_LOCK:
@@ -674,7 +793,9 @@ def gemini_to_openai_request(payload, model_name, is_stream, include_stream_opti
         if "topP" in gen_cfg:
             openai_body["top_p"] = gen_cfg["topP"]
         if "maxOutputTokens" in gen_cfg:
-            openai_body["max_tokens"] = min(int(gen_cfg["maxOutputTokens"]), 65536)
+            coerced_max_tokens = coerce_max_output_tokens(gen_cfg["maxOutputTokens"])
+            if coerced_max_tokens is not None:
+                openai_body["max_tokens"] = coerced_max_tokens
         if isinstance(gen_cfg.get("stopSequences"), list) and gen_cfg["stopSequences"]:
             openai_body["stop"] = gen_cfg["stopSequences"]
         if gen_cfg.get("responseMimeType") == "application/json":
@@ -819,6 +940,8 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         emitted_any_part = False
         filtered_comments = 0
         final_emitted = False
+        upstream_completed = False
+        stream_read_failed = ""
         def build_pending_tool_parts():
             assembled = []
             for idx in sorted(tool_buffers.keys()):
@@ -858,7 +981,14 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             final_emitted = True
             emitted_any_part = True
         while True:
-            raw_line = response.readline()
+            try:
+                raw_line = response.readline()
+            except (TimeoutError, socket.timeout) as read_err:
+                stream_read_failed = f"timeout: {read_err}"
+                break
+            except (http.client.HTTPException, OSError) as read_err:
+                stream_read_failed = f"{type(read_err).__name__}: {read_err}"
+                break
             if not raw_line:
                 break
             stripped = raw_line.strip()
@@ -871,6 +1001,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             if not data_payload:
                 continue
             if data_payload == b"[DONE]":
+                upstream_completed = True
                 emit_terminal_event()
                 continue
             try:
@@ -916,6 +1047,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                     })
                 if choice.get("finish_reason"):
                     pending_finish = map_openai_finish_reason(choice["finish_reason"])
+                    upstream_completed = True
                     if tool_buffers:
                         tool_parts = build_pending_tool_parts()
                         if tool_parts:
@@ -926,8 +1058,20 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                                     "index": 0,
                                 }]
                             })
-        if not final_emitted:
-            emit_terminal_event()
+        if upstream_completed or pending_finish:
+            if not final_emitted:
+                emit_terminal_event()
+        elif not final_emitted and strict_stream_termination_enabled():
+            with STATS_LOCK:
+                STATS["streams_truncated"] += 1
+            emit_gemini_event({
+                "error": {
+                    "code": 502,
+                    "status": "UNAVAILABLE",
+                    "message": f"Upstream stream ended before completion: {stream_read_failed or 'connection closed'}",
+                }
+            })
+            final_emitted = True
         self.wfile.write(b"0\r\n\r\n")
         self.wfile.flush()
         with STATS_LOCK:
@@ -981,8 +1125,15 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         self.send_json(404, {"error": {"message": "Not found"}})
     def do_POST(self):
-        length = int(self.headers.get("Content-Length", "0"))
-        raw_body = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            raw_body = read_request_body(self)
+        except ValueError as body_err:
+            with STATS_LOCK:
+                STATS["requests_total"] += 1
+                STATS["requests_error"] += 1
+            record_error("unknown", 400, f"Invalid request body: {body_err}", "")
+            self.send_json(400, {"error": {"message": f"Invalid request body: {body_err}"}})
+            return
         clean_path = normalize_path(self.path)
         if ":countTokens" in clean_path:
             self.send_json(200, {"totalTokens": max(1, len(raw_body) // 4)})
@@ -1071,8 +1222,12 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 last_usage = None
                 pending_event_data = False
                 filtered_comments = 0
+                passthrough_completed = False
                 while True:
-                    line = response.readline()
+                    try:
+                        line = response.readline()
+                    except (TimeoutError, socket.timeout, http.client.HTTPException, OSError):
+                        break
                     if not line:
                         break
                     if is_sse_stream:
@@ -1081,6 +1236,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                             if not pending_event_data:
                                 continue
                             pending_event_data = False
+                            passthrough_completed = True
                         elif stripped.startswith(b"data:"):
                             data_payload = stripped[5:].strip()
                             if not data_payload or data_payload == b"[DONE]":
@@ -1101,6 +1257,17 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                     self.write_chunk(line)
                 if is_sse_stream and pending_event_data:
                     self.write_chunk(b"\r\n")
+                    passthrough_completed = True
+                if is_sse_stream and not passthrough_completed and strict_stream_termination_enabled():
+                    with STATS_LOCK:
+                        STATS["streams_truncated"] += 1
+                    self.write_chunk(("data: " + json.dumps({
+                        "error": {
+                            "code": 502,
+                            "status": "UNAVAILABLE",
+                            "message": "Upstream stream ended before completion: connection closed",
+                        }
+                    }) + "\n\n").encode("utf-8"))
                 self.wfile.write(b"0\r\n\r\n")
                 self.wfile.flush()
                 if filtered_comments:
@@ -1128,7 +1295,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             pass
         finally:
             response.close()
-    def send_single_attempt(self, upstream_url, model_name, bearer_key, request_payload, protocol, is_stream, clean_path=None):
+    def send_single_attempt(self, upstream_url, model_name, bearer_key, request_payload, protocol, is_stream, clean_path=None, strip_depth=0):
         pace_model_request(model_name, self.server.min_interval_ms)
         encoded_body = json.dumps(request_payload, ensure_ascii=False).encode("utf-8")
         accept_header = "text/event-stream" if is_stream else "application/json"
@@ -1142,31 +1309,42 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 "Accept": accept_header,
                 "Accept-Encoding": "identity",
                 "User-Agent": "agy-vilao-proxy/1.0",
+                "Connection": "keep-alive",
             },
         )
         try:
-            response = urllib.request.urlopen(request, timeout=self.server.upstream_timeout)
-            return response, response.status, b"", False, 0.0
-        except urllib.error.HTTPError as err:
-            retry_after = parse_retry_after_header(err.headers)
-            error_body = err.read()
-            if err.code == 400:
+            origin_key = self.server.upstream_base
+            connection = acquire_upstream_connection(origin_key)
+            connection.timeout = self.server.upstream_timeout
+            connection.request("POST", urllib.parse.urlsplit(upstream_url).path or "/", body=encoded_body, headers=dict(request.header_items()))
+            raw_response = connection.getresponse()
+            response = PooledUpstreamResponse(connection, raw_response, origin_key)
+            if response.status < 400:
+                return response, response.status, b"", False, 0.0
+            retry_after = parse_retry_after_header(response.headers)
+            error_body = response.read()
+            response.close()
+            if response.status == 400:
                 err_text = error_body.decode("utf-8", "replace").lower()
                 if protocol == "openai":
                     for optional_key in ("stream_options", "response_format", "max_tokens", "temperature", "top_p"):
-                        if optional_key in err_text and optional_key in request_payload:
+                        if optional_key in err_text and optional_key in request_payload and strip_depth < MAX_400_STRIP_DEPTH:
                             trimmed = dict(request_payload)
                             trimmed.pop(optional_key, None)
-                            return self.send_single_attempt(upstream_url, model_name, bearer_key, trimmed, protocol, is_stream, clean_path)
+                            with STATS_LOCK:
+                                STATS["requests_retried"] += 1
+                            return self.send_single_attempt(upstream_url, model_name, bearer_key, trimmed, protocol, is_stream, clean_path, strip_depth + 1)
                 elif any(token in err_text for token in ("thinking", "thinkingconfig", "thinkingbudget", "thought_signature", "thoughtsignature")):
                     stripped_payload = sanitize_cross_model_payload(request_payload)
                     gen_cfg = stripped_payload.get("generationConfig")
                     removed_thinking = isinstance(gen_cfg, dict) and "thinkingConfig" in gen_cfg
                     if removed_thinking:
                         gen_cfg.pop("thinkingConfig", None)
-                    if removed_thinking or stripped_payload != request_payload:
-                        return self.send_single_attempt(upstream_url, model_name, bearer_key, stripped_payload, protocol, is_stream, clean_path)
-            return None, err.code, error_body, err.code in RETRYABLE_STATUS_CODES, retry_after
+                    if (removed_thinking or stripped_payload != request_payload) and strip_depth < MAX_400_STRIP_DEPTH:
+                        with STATS_LOCK:
+                            STATS["requests_retried"] += 1
+                        return self.send_single_attempt(upstream_url, model_name, bearer_key, stripped_payload, protocol, is_stream, clean_path, strip_depth + 1)
+            return None, response.status, error_body, response.status in RETRYABLE_STATUS_CODES, retry_after
         except (TimeoutError, socket.timeout) as err:
             msg = json.dumps({"error": {"message": f"Upstream timeout after {self.server.upstream_timeout}s: {err}"}}).encode("utf-8")
             return None, 504, msg, False, 0.0
@@ -1266,7 +1444,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             break
         if not saw_retryable and ready_candidates:
             return None, last_status, last_body, last_model, last_protocol
-        wait_budget = float(self.server.max_retry_wait)
+        wait_budget = min(float(self.server.max_retry_wait), float(self.server.retry_deadline_seconds))
         waited_total = 0.0
         backoff_schedule = RATE_LIMIT_BACKOFF_SECONDS if (last_status == 429 or not ready_candidates) else TRANSIENT_BACKOFF_SECONDS
         for base_delay in backoff_schedule:
@@ -1283,6 +1461,10 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 desired_delay = base_delay
             jitter = random.uniform(0.15, 0.65)
             sleep_seconds = min(remaining_budget, max(0.5, desired_delay + jitter))
+            if sleep_seconds >= remaining_budget and desired_delay + jitter > remaining_budget:
+                with STATS_LOCK:
+                    STATS["retry_deadline_exceeded"] += 1
+                break
             time.sleep(sleep_seconds)
             waited_total += sleep_seconds
             with STATS_LOCK:
@@ -1322,11 +1504,8 @@ def main():
     server.failover_enabled = config["failover_enabled"]
     server.cooldown_seconds = config["cooldown_seconds"]
     server.max_retry_wait = config["max_retry_wait"]
+    server.retry_deadline_seconds = config["retry_deadline_seconds"]
     server.min_interval_ms = config["min_interval_ms"]
-    server.fallback_models = config["fallback_models"]
-    server.lite_model = config["lite_model"]
-    server.flash_model = config["flash_model"]
-    server.pro_model = config["pro_model"]
     def handle_signal(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, handle_signal)
@@ -1336,6 +1515,7 @@ def main():
         server.serve_forever()
     finally:
         server.server_close()
+        discard_upstream_pool()
     return 0
 if __name__ == "__main__":
     sys.exit(main())
