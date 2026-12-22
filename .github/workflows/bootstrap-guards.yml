@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Show the tool versions used for the proof
         run: |
           git --version
@@ -90,12 +90,18 @@ jobs:
             exit 1
           fi
           echo "PREFLIGHT_PATHS_OK"
-      - name: Assert the root rules stay under the loader limit
+      - name: Assert the root rules and project memory stay under their byte limits
         run: |
           agents_bytes=$(wc -c < AGENTS.md)
+          memory_bytes=$(wc -c < MEMORY.md)
           echo "AGENTS.md ${agents_bytes} bytes"
+          echo "MEMORY.md ${memory_bytes} bytes"
           if [ "${agents_bytes}" -gt 24000 ]; then
             echo "FAIL AGENTS.md is ${agents_bytes} bytes, over the 24000 byte loader limit"
+            exit 1
+          fi
+          if [ "${memory_bytes}" -gt 6000 ]; then
+            echo "FAIL MEMORY.md is ${memory_bytes} bytes, over the 6000 byte limit"
             exit 1
           fi
       - name: Refuse legacy provider or Termux/PRoot agy references

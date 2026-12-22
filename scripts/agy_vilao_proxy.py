@@ -120,22 +120,48 @@ class PooledUpstreamResponse:
         if self.closed:
             return
         self.closed = True
+        should_reuse = False
+        try:
+            should_reuse = (not getattr(self.response, "will_close", True)) and bool(self.response.isclosed())
+        except Exception:
+            should_reuse = False
         try:
             self.response.close()
         except Exception:
-            pass
-        release_upstream_connection(self.origin_key, self.connection)
-def create_upstream_connection(origin_key):
+            should_reuse = False
+        if should_reuse:
+            release_upstream_connection(self.origin_key, self.connection)
+        else:
+            try:
+                self.connection.close()
+            except Exception:
+                pass
+def create_upstream_connection(origin_key, timeout=DEFAULT_UPSTREAM_TIMEOUT):
     scheme, host, port = parse_upstream_origin(origin_key)
     if scheme == "https":
-        return http.client.HTTPSConnection(host, port, timeout=DEFAULT_UPSTREAM_TIMEOUT, context=build_upstream_ssl_context())
-    return http.client.HTTPConnection(host, port, timeout=DEFAULT_UPSTREAM_TIMEOUT)
-def acquire_upstream_connection(origin_key):
-    with UPSTREAM_POOL_LOCK:
-        pooled = UPSTREAM_IDLE_POOL.get(origin_key) or []
-        if pooled:
-            return pooled.pop()
-    return create_upstream_connection(origin_key)
+        return http.client.HTTPSConnection(host, port, timeout=timeout, context=build_upstream_ssl_context())
+    return http.client.HTTPConnection(host, port, timeout=timeout)
+def acquire_upstream_connection(origin_key, timeout=DEFAULT_UPSTREAM_TIMEOUT):
+    while True:
+        connection = None
+        with UPSTREAM_POOL_LOCK:
+            pooled = UPSTREAM_IDLE_POOL.get(origin_key) or []
+            if pooled:
+                connection = pooled.pop()
+        if connection is None:
+            return create_upstream_connection(origin_key, timeout), False
+        if upstream_connection_is_alive(connection):
+            connection.timeout = timeout
+            try:
+                if connection.sock is not None:
+                    connection.sock.settimeout(timeout)
+                return connection, True
+            except OSError:
+                pass
+        try:
+            connection.close()
+        except Exception:
+            pass
 def upstream_connection_is_alive(connection):
     sock = getattr(connection, "sock", None)
     return sock is not None
@@ -174,8 +200,13 @@ def parse_bool_flag(raw_value, default_value):
     if text in ("1", "true", "yes", "on"):
         return True
     return default_value
-def strict_stream_termination_enabled():
-    return parse_bool_flag(os.environ.get("AGY_VILAO_STRICT_STREAM_TERMINATION", "1"), True)
+def strict_stream_termination_enabled(server=None):
+    env_raw = os.environ.get("AGY_VILAO_STRICT_STREAM_TERMINATION", "").strip()
+    if env_raw:
+        return parse_bool_flag(env_raw, True)
+    if server is not None and hasattr(server, "strict_stream_termination"):
+        return bool(server.strict_stream_termination)
+    return True
 def parse_clamped_int(raw_value, default_value, min_value, max_value):
     try:
         parsed = int(str(raw_value or "").strip())
@@ -232,6 +263,7 @@ def resolve_config():
     cooldown_seconds = parse_clamped_int(resolve_setting("AGY_VILAO_COOLDOWN_SECONDS", file_values, str(DEFAULT_COOLDOWN_SECONDS)), DEFAULT_COOLDOWN_SECONDS, 5, 300)
     max_retry_wait = parse_clamped_int(resolve_setting("AGY_VILAO_MAX_RETRY_WAIT", file_values, str(DEFAULT_MAX_RETRY_WAIT)), DEFAULT_MAX_RETRY_WAIT, 5, 120)
     retry_deadline_seconds = parse_clamped_int(resolve_setting("AGY_VILAO_RETRY_DEADLINE_SECONDS", file_values, str(DEFAULT_RETRY_DEADLINE_SECONDS)), DEFAULT_RETRY_DEADLINE_SECONDS, 0, 120)
+    strict_stream_termination = parse_bool_flag(resolve_setting("AGY_VILAO_STRICT_STREAM_TERMINATION", file_values, "1"), True)
     min_interval_ms = parse_clamped_int(resolve_setting("AGY_VILAO_MIN_INTERVAL_MS", file_values, str(DEFAULT_MIN_INTERVAL_MS)), DEFAULT_MIN_INTERVAL_MS, 0, 10000)
     return {
         "api_key": api_key,
@@ -244,6 +276,7 @@ def resolve_config():
         "cooldown_seconds": cooldown_seconds,
         "max_retry_wait": max_retry_wait,
         "retry_deadline_seconds": retry_deadline_seconds,
+        "strict_stream_termination": strict_stream_termination,
         "min_interval_ms": min_interval_ms,
     }
 def coerce_max_output_tokens(value):
@@ -371,7 +404,7 @@ def resolve_request_route(clean_path, server):
     if decoded_model in snapshot.get("model_map", {}) or "/" in decoded_model:
         return f"{prefix}{raw_model}{suffix}", decoded_model, ""
     lowered = decoded_model.lower()
-    if lowered.startswith("gemini-"):
+    if lowered in ("lite", "flash", "pro") or lowered.startswith("gemini-"):
         if "lite" in lowered:
             tier = "lite"
         elif "flash" in lowered:
@@ -1061,7 +1094,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         if upstream_completed or pending_finish:
             if not final_emitted:
                 emit_terminal_event()
-        elif not final_emitted and strict_stream_termination_enabled():
+        elif not final_emitted and strict_stream_termination_enabled(self.server):
             with STATS_LOCK:
                 STATS["streams_truncated"] += 1
             emit_gemini_event({
@@ -1090,6 +1123,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 "failover_enabled": self.server.failover_enabled,
                 "cooldown_seconds": self.server.cooldown_seconds,
                 "max_retry_wait": self.server.max_retry_wait,
+                "strict_stream_termination": self.server.strict_stream_termination,
                 "min_interval_ms": self.server.min_interval_ms,
                 "active_cooldowns": get_active_cooldowns(),
                 "uptime_seconds": round(time.time() - START_TIME, 2),
@@ -1258,7 +1292,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 if is_sse_stream and pending_event_data:
                     self.write_chunk(b"\r\n")
                     passthrough_completed = True
-                if is_sse_stream and not passthrough_completed and strict_stream_termination_enabled():
+                if is_sse_stream and not passthrough_completed and strict_stream_termination_enabled(self.server):
                     with STATS_LOCK:
                         STATS["streams_truncated"] += 1
                     self.write_chunk(("data: " + json.dumps({
@@ -1314,10 +1348,35 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         )
         try:
             origin_key = self.server.upstream_base
-            connection = acquire_upstream_connection(origin_key)
-            connection.timeout = self.server.upstream_timeout
-            connection.request("POST", urllib.parse.urlsplit(upstream_url).path or "/", body=encoded_body, headers=dict(request.header_items()))
-            raw_response = connection.getresponse()
+            request_path = urllib.parse.urlsplit(upstream_url).path or "/"
+            request_headers = dict(request.header_items())
+            raw_response = None
+            connection = None
+            for _ in range(2):
+                connection, from_pool = acquire_upstream_connection(origin_key, self.server.upstream_timeout)
+                try:
+                    connection.request("POST", request_path, body=encoded_body, headers=request_headers)
+                    raw_response = connection.getresponse()
+                    break
+                except (TimeoutError, socket.timeout):
+                    try:
+                        connection.close()
+                    except Exception:
+                        pass
+                    raise
+                except (http.client.RemoteDisconnected, http.client.BadStatusLine, ConnectionResetError, BrokenPipeError):
+                    try:
+                        connection.close()
+                    except Exception:
+                        pass
+                    if not from_pool:
+                        raise
+                except Exception:
+                    try:
+                        connection.close()
+                    except Exception:
+                        pass
+                    raise
             response = PooledUpstreamResponse(connection, raw_response, origin_key)
             if response.status < 400:
                 return response, response.status, b"", False, 0.0
@@ -1505,6 +1564,7 @@ def main():
     server.cooldown_seconds = config["cooldown_seconds"]
     server.max_retry_wait = config["max_retry_wait"]
     server.retry_deadline_seconds = config["retry_deadline_seconds"]
+    server.strict_stream_termination = config["strict_stream_termination"]
     server.min_interval_ms = config["min_interval_ms"]
     def handle_signal(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()

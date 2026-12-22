@@ -14,8 +14,8 @@
 - `skills/vilao-api/SKILL.md`: Global skill `/vilao-api` cài tại `~/.gemini/config/skills/vilao-api/SKILL.md`.
 - `scripts/agy-vilao`: Wrapper POSIX cho Linux/macOS (`~/.local/bin/agy-vilao`, LF bắt buộc).
 - `scripts/agy-vilao.cmd` & `scripts/agy-vilao.ps1`: Wrapper Windows (`%USERPROFILE%\.local\bin\agy-vilao.cmd` gọi `..\share\agy-vilao-proxy\agy-vilao.ps1`, CRLF).
-- `scripts/agy_vilao_proxy.py`: Proxy HTTP/1.1 dịch Gemini `/v1beta/models/...` sang OpenAI `/v1/chat/completions` (hoặc passthrough Gemini), pooling kết nối, strip tham số lỗi HTTP 400, retry & cooldown 429.
-- `scripts/vilao_models_filler.py`: Đồng bộ `/v1/models` + `AGY_VILAO_EXTRA_MODELS` vào `~/.config/agy-vilao-proxy/settings.json` và `models_cache.json`.
+- `scripts/agy_vilao_proxy.py`: Proxy HTTP/1.1 dịch Gemini `/v1beta/models/...` sang OpenAI `/v1/chat/completions` (hoặc passthrough Gemini), pool keep-alive an toàn (tự thử lại kết nối mới nếu socket pool cũ đã đóng, không tái sử dụng kết nối chưa đọc hết hoặc `Connection: close`), map alias `pro`/`flash`/`lite`, strip tham số lỗi HTTP 400, retry & cooldown 429.
+- `scripts/vilao_models_filler.py`: Đồng bộ `/v1/models` + `AGY_VILAO_EXTRA_MODELS` (kèm `extra_models_signature` trong cache schema v7) vào `~/.config/agy-vilao-proxy/settings.json` và `models_cache.json`.
 - `tests/test_bootstrap.sh`: Kiểm thử đầu-cuối bootstrap, line endings, unit test proxy/filler và đối xứng lệnh Linux/Windows trong `BOOTSTRAP.md`.
 - `.github/workflows/bootstrap-guards.yml`: Workflow GitHub Actions kiểm tra xuống dòng, cú pháp, kích thước `AGENTS.md`, negative control CRLF và chặn tham chiếu cũ.
 
@@ -33,8 +33,9 @@
 
 ## 5. Quyết định Kiến trúc & Bẫy Kỹ thuật Đã gặp
 - Không dùng `agy-vilao models` làm cổng kiểm tra sync vì `agy` luôn trộn 25 model builtin vào đầu ra kể cả khi proxy hỏng; cổng chuẩn duy nhất là `MODELS_COUNT` của `key-status`.
-- Trên catalog hỗn hợp (`opc/*` theo request và `bfly/*` theo token), alias `pro` phải ưu tiên nhánh `flash` trước fallback `last_text_id` để tránh trỏ nhầm sang model đắt hơn ở cuối danh sách.
-- Hỗ trợ được thu gọn chỉ còn Linux, macOS và Windows với bộ biến chuẩn `VILAO_*` / `AGY_VILAO_*` (`https://api.vilao.ai`), bỏ hoàn toàn nhánh cài `agy` trên môi trường di động và các bí danh nhà cung cấp cũ.
+- Trên catalog hỗn hợp (`opc/*` theo request và `bfly/*` theo token), alias `pro` (kể cả gọi trần `pro`/`flash`/`lite` hoặc `gemini-*`) ưu tiên nhánh `flash` trước fallback `last_text_id` để tránh trỏ nhầm sang model đắt hơn ở cuối danh sách hoặc gửi thẳng tên alias lên upstream gây HTTP 403.
+- Khi client ngắt giữa luồng SSE hoặc upstream trả `Connection: close`, không trả socket vào `UPSTREAM_IDLE_POOL`; nếu socket pool cũ bị upstream đóng khi rảnh (`RemoteDisconnected`), proxy tự đóng và thử lại ngay trên kết nối mới.
+- Cache đồng bộ (`SCHEMA_VERSION = 7`) lưu `extra_models_signature` để cập nhật `context`/`model_options` trong `AGY_VILAO_EXTRA_MODELS` có hiệu lực ngay khi `--refresh-if-stale`.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
 - Hệ thống đã chuẩn hóa cho Linux, macOS và Windows trên `vilao` (`https://api.vilao.ai`).

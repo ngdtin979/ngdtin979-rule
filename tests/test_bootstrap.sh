@@ -208,6 +208,128 @@ assert orig == ""
 alias_path, alias_pro, alias_orig = proxy.resolve_request_route("/v1beta/models/gemini-3.1-pro-high:streamGenerateContent?alt=sse", DummyServer())
 assert alias_pro == "opc/deepseek-v4.1-flash", (alias_path, alias_pro)
 assert alias_orig == "gemini-3.1-pro-high"
+for bare_alias in ("pro", "flash", "lite"):
+    bare_path, bare_resolved, bare_orig = proxy.resolve_request_route(f"/v1beta/models/{bare_alias}:streamGenerateContent?alt=sse", DummyServer())
+    assert bare_resolved == "opc/deepseek-v4.1-flash", (bare_alias, bare_path, bare_resolved)
+    assert bare_orig == bare_alias
+sig_one = filler.compute_extra_models_signature([{"id": "bfly/gemini-3.8-flash", "context": 131072}])
+sig_two = filler.compute_extra_models_signature([{"id": "bfly/gemini-3.8-flash", "context": 262144}])
+assert sig_one != sig_two
+test_settings = os.path.join(home_dir, ".config", "agy-vilao-proxy", "test_cache_settings.json")
+test_cache = os.path.join(home_dir, ".config", "agy-vilao-proxy", "test_cache.json")
+with open(test_settings, "w", encoding="utf-8") as fh:
+    json.dump({"model": "opc/deepseek-v4.1-flash"}, fh)
+now_ts = 1000000.0
+with open(test_cache, "w", encoding="utf-8") as fh:
+    json.dump({
+        "schema_version": filler.SCHEMA_VERSION,
+        "generated_at": now_ts,
+        "max_context_cap": 256000,
+        "upstream_base": "https://api.vilao.ai",
+        "extra_model_ids": ["bfly/gemini-3.8-flash"],
+        "extra_models_signature": sig_one,
+        "selected_models": mixed_catalog,
+    }, fh)
+assert filler.is_cache_fresh(test_cache, test_settings, 300, now_ts + 10, 256000, "https://api.vilao.ai", ["bfly/gemini-3.8-flash"], sig_one) is True
+assert filler.is_cache_fresh(test_cache, test_settings, 300, now_ts + 10, 256000, "https://api.vilao.ai", ["bfly/gemini-3.8-flash"], sig_two) is False
+import http.client, http.server, threading
+class FakeConn:
+    def __init__(self):
+        self.sock = object()
+        self.closed = False
+    def close(self):
+        self.closed = True
+        self.sock = None
+class FakeResp:
+    def __init__(self, will_close, is_closed):
+        self.status = 200
+        self.headers = {}
+        self.will_close = will_close
+        self._is_closed = is_closed
+    def isclosed(self):
+        return self._is_closed
+    def close(self):
+        self._is_closed = True
+proxy.discard_upstream_pool()
+unread_conn = FakeConn()
+proxy.PooledUpstreamResponse(unread_conn, FakeResp(will_close=False, is_closed=False), "http://127.0.0.1:9").close()
+assert unread_conn.closed is True and not proxy.UPSTREAM_IDLE_POOL.get("http://127.0.0.1:9")
+closing_conn = FakeConn()
+proxy.PooledUpstreamResponse(closing_conn, FakeResp(will_close=True, is_closed=True), "http://127.0.0.1:9").close()
+assert closing_conn.closed is True and not proxy.UPSTREAM_IDLE_POOL.get("http://127.0.0.1:9")
+reusable_conn = FakeConn()
+proxy.PooledUpstreamResponse(reusable_conn, FakeResp(will_close=False, is_closed=True), "http://127.0.0.1:9").close()
+assert reusable_conn.closed is False and len(proxy.UPSTREAM_IDLE_POOL.get("http://127.0.0.1:9", [])) == 1
+proxy.discard_upstream_pool()
+upstream_calls = []
+class StubUpstreamHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, fmt, *args):
+        return
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        req_obj = json.loads(self.rfile.read(length).decode("utf-8"))
+        upstream_calls.append(req_obj)
+        if "stream_options" in req_obj:
+            err = json.dumps({"error": {"message": "stream_options unsupported"}}).encode("utf-8")
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(err)))
+            self.end_headers()
+            self.wfile.write(err)
+            return
+        sse_body = (
+            b'data: {"choices":[{"delta":{"content":"ok"},"index":0}]}\n\n'
+            b'data: {"choices":[{"delta":{},"finish_reason":"stop","index":0}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}\n\n'
+            b"data: [DONE]\n\n"
+        )
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(sse_body)))
+        self.end_headers()
+        self.wfile.write(sse_body)
+stub_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StubUpstreamHandler)
+stub_thread = threading.Thread(target=stub_server.serve_forever, daemon=True)
+stub_thread.start()
+proxy_server = proxy.ProxyHTTPServer(("127.0.0.1", 0), proxy.ProxyRequestHandler)
+proxy_server.api_key = "sk-test-proxy-loopback-key"
+proxy_server.upstream_base = f"http://127.0.0.1:{stub_server.server_port}"
+proxy_server.upstream_protocol = "auto"
+proxy_server.upstream_timeout = 30
+proxy_server.failover_enabled = True
+proxy_server.cooldown_seconds = 60
+proxy_server.max_retry_wait = 10
+proxy_server.retry_deadline_seconds = 5
+proxy_server.strict_stream_termination = True
+proxy_server.min_interval_ms = 0
+proxy_thread = threading.Thread(target=proxy_server.serve_forever, daemon=True)
+proxy_thread.start()
+try:
+    dead_conn = http.client.HTTPConnection("127.0.0.1", stub_server.server_port, timeout=5)
+    dead_conn.connect()
+    dead_conn.sock.close()
+    proxy.UPSTREAM_IDLE_POOL[proxy_server.upstream_base] = [dead_conn]
+    client = http.client.HTTPConnection("127.0.0.1", proxy_server.server_port, timeout=10)
+    client.request("POST", "/v1beta/models/pro:streamGenerateContent?alt=sse", body=json.dumps({"contents": [{"role": "user", "parts": [{"text": "hi"}]}]}), headers={"Content-Type": "application/json"})
+    resp = client.getresponse()
+    body = resp.read().decode("utf-8")
+    assert resp.status == 200, (resp.status, body)
+    assert '"text": "ok"' in body and '"finishReason": "STOP"' in body, body
+    assert len(upstream_calls) == 2 and upstream_calls[0]["model"] == "opc/deepseek-v4.1-flash"
+    assert "stream_options" in upstream_calls[0] and "stream_options" not in upstream_calls[1]
+    client.close()
+    client2 = http.client.HTTPConnection("127.0.0.1", proxy_server.server_port, timeout=10)
+    client2.request("GET", "/health")
+    health_resp = client2.getresponse()
+    health_data = json.loads(health_resp.read().decode("utf-8"))
+    assert health_resp.status == 200 and health_data["strict_stream_termination"] is True
+    client2.close()
+finally:
+    proxy_server.shutdown()
+    proxy_server.server_close()
+    stub_server.shutdown()
+    stub_server.server_close()
+    proxy.discard_upstream_pool()
 PYEOF
 if [ $? -eq 0 ]; then
   pass "vilao filler and proxy handle Vilao model IDs and options cleanly"

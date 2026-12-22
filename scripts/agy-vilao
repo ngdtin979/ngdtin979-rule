@@ -299,7 +299,15 @@ show_status() {
   echo "ACTIVE_SESSIONS: $(count_remaining_sessions)"
   if [ -f "${SETTINGS_FILE}" ]; then
     echo "SETTINGS: ${SETTINGS_FILE}"
-    "${PYTHON_BIN}" -c 'import json, sys; d=json.load(open(sys.argv[1])); print("DEFAULT_MODEL:", d.get("model", "")); print("MODELS_COUNT:", len(d.get("customModelsConfig", {}).get("customModels", {})))' "${SETTINGS_FILE}"
+    "${PYTHON_BIN}" -c 'import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+except Exception:
+    data = {}
+custom = (data.get("customModelsConfig") or {}).get("customModels") or {}
+print("DEFAULT_MODEL:", data.get("model", ""))
+print("MODELS_COUNT:", len(custom) if isinstance(custom, dict) else 0)' "${SETTINGS_FILE}"
   else
     echo "SETTINGS: missing (${SETTINGS_FILE})"
   fi

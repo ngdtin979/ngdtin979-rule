@@ -16,7 +16,7 @@ DEFAULT_UPSTREAM_BASE = "https://api.vilao.ai"
 DEFAULT_MAX_CONTEXT = 256000
 MIN_MAX_CONTEXT = 64000
 MAX_MAX_CONTEXT = 1000000
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 def load_env_file(env_path):
     values = {}
     if not os.path.isfile(env_path):
@@ -173,15 +173,18 @@ def build_settings_payload(selected_models, base_settings_path, output_settings_
         if preserved_key in base:
             merged[preserved_key] = base[preserved_key]
     return merged
-def write_json_atomic(path, payload):
+def write_text_atomic(path, content):
     parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, exist_ok=True)
     tmp_path = f"{path}.tmp.{os.getpid()}"
     with open(tmp_path, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, ensure_ascii=False)
-        handle.write("\n")
+        handle.write(content)
     os.replace(tmp_path, path)
+def write_json_atomic(path, payload):
+    write_text_atomic(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+def compute_extra_models_signature(extra_models):
+    return json.dumps(extra_models or [], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 def count_configured_models(settings_path):
     try:
         with open(settings_path, "r", encoding="utf-8") as handle:
@@ -190,7 +193,7 @@ def count_configured_models(settings_path):
         return 0
     custom = (data.get("customModelsConfig") or {}).get("customModels") or {}
     return len(custom) if isinstance(custom, dict) else 0
-def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, expected_max_context, expected_upstream, expected_extra_model_ids=None):
+def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, expected_max_context, expected_upstream, expected_extra_model_ids=None, expected_extra_signature=None):
     if max_age_seconds <= 0 or not os.path.isfile(cache_path) or not os.path.isfile(output_settings_path):
         return False
     try:
@@ -203,6 +206,8 @@ def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, ex
         if normalize_upstream_root(cache.get("upstream_base", "")) != expected_upstream:
             return False
         if expected_extra_model_ids is not None and list(cache.get("extra_model_ids") or []) != list(expected_extra_model_ids):
+            return False
+        if expected_extra_signature is not None and cache.get("extra_models_signature") != expected_extra_signature:
             return False
         generated_at = float(cache.get("generated_at", 0))
         if now_ts - generated_at > max_age_seconds:
@@ -249,11 +254,7 @@ def write_survey_report(report_path, cache_data, now_ts):
         pricing_mode = item.get("pricing_mode") or "-"
         ctx = str(item.get("context") or "default")
         lines.append(f"| {rank} | `{item['id']}` | `{type_label}` | `{provider_label}` | `{pricing_mode}` | {ctx} |")
-    parent = os.path.dirname(report_path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    with open(report_path, "w", encoding="utf-8") as handle:
-        handle.write("\n".join(lines) + "\n")
+    write_text_atomic(report_path, "\n".join(lines) + "\n")
 def main():
     parser = argparse.ArgumentParser(description="Sync /v1/models from Vilao AI into agy-vilao settings.json")
     parser.add_argument("--env-file", default=DEFAULT_ENV_PATH)
@@ -271,7 +272,11 @@ def main():
     now_ts = time.time()
     max_context_cap = resolve_max_context(args.max_context, args.env_file)
     upstream_base = resolve_upstream_base(args.upstream, args.env_file)
-    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap, upstream_base, [item["id"] for item in parse_extra_models(resolve_setting("AGY_VILAO_EXTRA_MODELS", load_env_file(args.env_file)))]):
+    env_values = load_env_file(args.env_file)
+    configured_extra_models = parse_extra_models(resolve_setting("AGY_VILAO_EXTRA_MODELS", env_values))
+    extra_model_ids = [item["id"] for item in configured_extra_models]
+    extra_signature = compute_extra_models_signature(configured_extra_models)
+    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap, upstream_base, extra_model_ids, extra_signature):
         if args.print_table or args.write_report:
             with open(args.cache_file, "r", encoding="utf-8") as handle:
                 cached = json.load(handle)
@@ -323,7 +328,7 @@ def main():
             "pricing": raw.get("pricing") or {},
             "family": infer_family(model_id),
         })
-    for extra_item in parse_extra_models(resolve_setting("AGY_VILAO_EXTRA_MODELS", load_env_file(args.env_file))):
+    for extra_item in configured_extra_models:
         if extra_item["id"] in seen_ids:
             continue
         seen_ids.add(extra_item["id"])
@@ -362,7 +367,8 @@ def main():
         "generated_at": now_ts,
         "max_context_cap": max_context_cap,
         "upstream_base": upstream_base,
-        "extra_model_ids": [item["id"] for item in selected_models if item.get("source") == "extra"],
+        "extra_model_ids": extra_model_ids,
+        "extra_models_signature": extra_signature,
         "total_v1_models": len(selected_models),
         "selected_models": selected_models,
     }
