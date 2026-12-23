@@ -26,11 +26,12 @@ DEFAULT_UPSTREAM_BASE = "https://api.vilao.ai"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18789
 DEFAULT_UPSTREAM_TIMEOUT = 300
+DEFAULT_MAX_OUTPUT_TOKENS = 65536
 DEFAULT_COOLDOWN_SECONDS = 60
 DEFAULT_MAX_RETRY_WAIT = 45
 DEFAULT_RETRY_DEADLINE_SECONDS = 10
 DEFAULT_MIN_INTERVAL_MS = 0
-MAX_400_STRIP_DEPTH = 2
+MAX_400_STRIP_DEPTH = 4
 RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
 TRANSIENT_BACKOFF_SECONDS = (1.5, 3.5)
 RATE_LIMIT_BACKOFF_SECONDS = (4.0, 10.0, 20.0)
@@ -249,17 +250,23 @@ def resolve_config(provider_id="vilao", env_file="", cache_file="", cli_override
         "cache_path": effective_cache,
         "host": host,
         "port": parse_clamped_int(port_raw, DEFAULT_PORT, 1024, 65535),
+        "max_output_tokens": parse_clamped_int(resolved["max_output_tokens"], DEFAULT_MAX_OUTPUT_TOKENS, 1024, 131072),
         "upstream_timeout": parse_clamped_int(resolved["upstream_timeout"], DEFAULT_UPSTREAM_TIMEOUT, 30, 900),
         "failover_enabled": parse_bool_flag(resolved["failover"], True),
+        "fallback_models": agy_providers.parse_config_list(resolved.get("fallback_models", "")),
         "cooldown_seconds": parse_clamped_int(resolved["cooldown_seconds"], DEFAULT_COOLDOWN_SECONDS, 5, 300),
         "max_retry_wait": parse_clamped_int(resolved["max_retry_wait"], DEFAULT_MAX_RETRY_WAIT, 5, 120),
         "retry_deadline_seconds": parse_clamped_int(resolved["retry_deadline_seconds"], DEFAULT_RETRY_DEADLINE_SECONDS, 0, 120),
         "strict_stream_termination": parse_bool_flag(resolved["strict_stream_termination"], True),
         "min_interval_ms": parse_clamped_int(resolved["min_interval_ms"], DEFAULT_MIN_INTERVAL_MS, 0, 10000),
+        "reasoning_effort": str(overrides.get("reasoning_effort") or resolved.get("reasoning_effort") or "").strip().lower(),
+        "tier_lite_model": str(resolved.get("tier_lite_model") or "").strip(),
+        "tier_flash_model": str(resolved.get("tier_flash_model") or "").strip(),
+        "tier_pro_model": str(resolved.get("tier_pro_model") or "").strip(),
     }
-def coerce_max_output_tokens(value):
+def coerce_max_output_tokens(value, max_cap=DEFAULT_MAX_OUTPUT_TOKENS):
     try:
-        return min(max(int(value), 1), 65536)
+        return min(max(int(value), 1), int(max_cap))
     except (TypeError, ValueError):
         return None
 def read_request_body(handler, max_bytes=64 * 1024 * 1024):
@@ -362,6 +369,14 @@ def load_catalog_snapshot(server=None):
         CATALOG_CACHE["model_map"] = model_map
         return dict(CATALOG_CACHE)
 def resolve_alias_for_tier(tier, server):
+    tier_overrides = {
+        "lite": getattr(server, "tier_lite_model", ""),
+        "flash": getattr(server, "tier_flash_model", ""),
+        "pro": getattr(server, "tier_pro_model", ""),
+    }
+    explicit = str(tier_overrides.get(tier) or "").strip()
+    if explicit and not is_unsafe_model_id(explicit):
+        return explicit
     return load_catalog_snapshot(server).get(tier, "")
 def is_unsafe_model_id(model_id):
     if not model_id:
@@ -415,10 +430,37 @@ def replace_model_in_path(clean_path, new_model):
     if not match:
         return clean_path
     return f"{match.group(1)}{new_model}{match.group(3)}"
-def build_failover_candidates(primary_model, server):
+def build_failover_candidates(primary_model, server, original_alias=""):
     if not primary_model:
         return []
-    return [primary_model]
+    candidates = [primary_model]
+    if not getattr(server, "failover_enabled", True):
+        return candidates
+    seen = {primary_model}
+    explicit_fallbacks = list(getattr(server, "fallback_models", []) or [])
+    for candidate in explicit_fallbacks:
+        cleaned = str(candidate or "").strip()
+        if cleaned and not is_unsafe_model_id(cleaned) and cleaned not in seen:
+            seen.add(cleaned)
+            candidates.append(cleaned)
+    if not explicit_fallbacks and original_alias:
+        snapshot = load_catalog_snapshot(server)
+        primary_family = infer_family_from_id(primary_model)
+        same_family = []
+        other_models = []
+        for item in snapshot.get("selected_models", []):
+            model_id = str(item.get("id") or "").strip()
+            is_active_text = (item.get("active", True) is not False) and (item.get("model_type", "text") in ("", "text"))
+            if not model_id or model_id in seen or not is_active_text or is_unsafe_model_id(model_id):
+                continue
+            if infer_family_from_id(model_id) == primary_family:
+                same_family.append(model_id)
+            else:
+                other_models.append(model_id)
+        for model_id in (same_family + other_models)[:3]:
+            seen.add(model_id)
+            candidates.append(model_id)
+    return candidates
 def get_cooldown_remaining(model_name, now_ts=None):
     current_ts = time.time() if now_ts is None else now_ts
     with COOLDOWN_LOCK:
@@ -584,7 +626,7 @@ def normalize_path(raw_path):
     if match:
         return match.group(1) + match.group(2)
     return raw_path
-def normalize_gemini_payload(payload):
+def normalize_gemini_payload(payload, max_output_cap=DEFAULT_MAX_OUTPUT_TOKENS):
     if not isinstance(payload, dict):
         return payload
     tools = payload.get("tools")
@@ -614,13 +656,40 @@ def normalize_gemini_payload(payload):
     generation_config = payload.get("generationConfig")
     if isinstance(generation_config, dict):
         max_tokens = generation_config.get("maxOutputTokens")
-        if isinstance(max_tokens, int) and max_tokens > 65536:
-            generation_config["maxOutputTokens"] = 65536
+        if isinstance(max_tokens, int) and max_tokens > max_output_cap:
+            generation_config["maxOutputTokens"] = max_output_cap
         if "responseJsonSchema" in generation_config and "responseSchema" not in generation_config:
             generation_config["responseSchema"] = sanitize_json_schema(generation_config.pop("responseJsonSchema"))
         elif "responseSchema" in generation_config:
             generation_config["responseSchema"] = sanitize_json_schema(generation_config["responseSchema"])
     return payload
+def map_thinking_to_reasoning_effort(gen_cfg, configured_effort=""):
+    configured = str(configured_effort or "").strip().lower()
+    if configured == "off":
+        return ""
+    if configured in ("none", "minimal", "low", "medium", "high", "xhigh"):
+        return configured
+    if not isinstance(gen_cfg, dict):
+        return ""
+    thinking_cfg = gen_cfg.get("thinkingConfig")
+    if not isinstance(thinking_cfg, dict):
+        return ""
+    level = str(thinking_cfg.get("thinkingLevel") or "").strip().lower()
+    if level in ("none", "minimal", "low", "medium", "high", "xhigh"):
+        return level
+    raw_budget = thinking_cfg.get("thinkingBudget")
+    if raw_budget is not None:
+        try:
+            budget = int(raw_budget)
+        except (TypeError, ValueError):
+            budget = -1
+        if budget > 8192:
+            return "high"
+        if budget > 2048:
+            return "medium"
+        if budget > 0:
+            return "low"
+    return ""
 def extract_text_from_parts(parts):
     chunks = []
     if not isinstance(parts, list):
@@ -642,7 +711,7 @@ def serialize_function_response(resp_body):
             return resp_body["output"]
         return json.dumps(resp_body, ensure_ascii=False)
     return json.dumps({"result": resp_body}, ensure_ascii=False)
-def gemini_to_openai_request(payload, model_name, is_stream, include_stream_options=True):
+def gemini_to_openai_request(payload, model_name, is_stream, include_stream_options=True, max_output_cap=DEFAULT_MAX_OUTPUT_TOKENS, reasoning_effort=""):
     messages = []
     sys_instr = payload.get("systemInstruction")
     if isinstance(sys_instr, dict):
@@ -806,9 +875,12 @@ def gemini_to_openai_request(payload, model_name, is_stream, include_stream_opti
         if "topP" in gen_cfg:
             openai_body["top_p"] = gen_cfg["topP"]
         if "maxOutputTokens" in gen_cfg:
-            coerced_max_tokens = coerce_max_output_tokens(gen_cfg["maxOutputTokens"])
+            coerced_max_tokens = coerce_max_output_tokens(gen_cfg["maxOutputTokens"], max_cap=max_output_cap)
             if coerced_max_tokens is not None:
                 openai_body["max_tokens"] = coerced_max_tokens
+        mapped_effort = map_thinking_to_reasoning_effort(gen_cfg, reasoning_effort)
+        if mapped_effort:
+            openai_body["reasoning_effort"] = mapped_effort
         if isinstance(gen_cfg.get("stopSequences"), list) and gen_cfg["stopSequences"]:
             openai_body["stop"] = gen_cfg["stopSequences"]
         if gen_cfg.get("responseMimeType") == "application/json":
@@ -822,6 +894,10 @@ def gemini_to_openai_request(payload, model_name, is_stream, include_stream_opti
                 }
             else:
                 openai_body["response_format"] = {"type": "json_object"}
+    elif reasoning_effort and str(reasoning_effort).strip().lower() not in ("", "auto", "off"):
+        mapped_effort = map_thinking_to_reasoning_effort({}, reasoning_effort)
+        if mapped_effort:
+            openai_body["reasoning_effort"] = mapped_effort
     return openai_body
 def map_openai_finish_reason(reason):
     lowered = str(reason or "").strip().lower()
@@ -925,11 +1001,27 @@ class ProxyHTTPServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
     provider_id = "vilao"
+    api_key = ""
+    upstream_base = DEFAULT_UPSTREAM_BASE
+    upstream_protocol = "auto"
     cache_path = DEFAULT_CACHE_PATH
     chat_path = "/v1/chat/completions"
     auth_header = "Authorization"
     auth_prefix = "Bearer "
     extra_headers = {}
+    upstream_timeout = DEFAULT_UPSTREAM_TIMEOUT
+    max_output_tokens = DEFAULT_MAX_OUTPUT_TOKENS
+    failover_enabled = True
+    fallback_models = []
+    cooldown_seconds = DEFAULT_COOLDOWN_SECONDS
+    max_retry_wait = DEFAULT_MAX_RETRY_WAIT
+    retry_deadline_seconds = DEFAULT_RETRY_DEADLINE_SECONDS
+    strict_stream_termination = True
+    min_interval_ms = DEFAULT_MIN_INTERVAL_MS
+    reasoning_effort = ""
+    tier_lite_model = ""
+    tier_flash_model = ""
+    tier_pro_model = ""
 class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, format_str, *args):
@@ -1107,11 +1199,15 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 "protocol": self.server.upstream_protocol,
                 "port": self.server.server_port,
                 "upstream_timeout": self.server.upstream_timeout,
+                "max_output_tokens": getattr(self.server, "max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS),
                 "failover_enabled": self.server.failover_enabled,
+                "fallback_models": list(getattr(self.server, "fallback_models", []) or []),
                 "cooldown_seconds": self.server.cooldown_seconds,
                 "max_retry_wait": self.server.max_retry_wait,
+                "retry_deadline_seconds": getattr(self.server, "retry_deadline_seconds", DEFAULT_RETRY_DEADLINE_SECONDS),
                 "strict_stream_termination": self.server.strict_stream_termination,
                 "min_interval_ms": self.server.min_interval_ms,
+                "reasoning_effort": getattr(self.server, "reasoning_effort", ""),
                 "active_cooldowns": get_active_cooldowns(),
                 "uptime_seconds": round(time.time() - START_TIME, 2),
                 "pid": os.getpid(),
@@ -1132,15 +1228,18 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         if self.path.startswith("/v1beta/models"):
             models_list = []
+            max_output_cap = getattr(self.server, "max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
             snapshot = load_catalog_snapshot(self.server)
             for item in snapshot.get("selected_models", []):
                 model_id = str(item.get("id") or "").strip()
                 if model_id:
+                    item_max_output = int(item.get("max_output") or 0)
+                    output_limit = min(item_max_output, max_output_cap) if item_max_output > 0 else max_output_cap
                     models_list.append({
                         "name": f"models/{model_id}",
                         "displayName": model_id,
                         "inputTokenLimit": int(item.get("context") or 256000),
-                        "outputTokenLimit": 65536,
+                        "outputTokenLimit": output_limit,
                         "supportedGenerationMethods": ["generateContent", "streamGenerateContent"],
                     })
             self.send_json(200, {"models": models_list})
@@ -1160,8 +1259,9 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         if ":countTokens" in clean_path:
             self.send_json(200, {"totalTokens": max(1, len(raw_body) // 4)})
             return
+        max_output_cap = getattr(self.server, "max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
         try:
-            payload = normalize_gemini_payload(json.loads(raw_body.decode("utf-8")))
+            payload = normalize_gemini_payload(json.loads(raw_body.decode("utf-8")), max_output_cap=max_output_cap)
         except Exception as err:
             with STATS_LOCK:
                 STATS["requests_total"] += 1
@@ -1191,7 +1291,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_json(401, {"error": {"message": "API key is not configured"}})
             return
         is_stream = ":streamGenerateContent" in clean_path
-        response, error_code, error_body, served_model, used_protocol = self.forward_with_resilience(clean_path, model_name, bearer_key, payload, is_stream)
+        response, error_code, error_body, served_model, used_protocol = self.forward_with_resilience(clean_path, model_name, bearer_key, payload, is_stream, original_model=original_model)
         if response is None:
             with STATS_LOCK:
                 STATS["requests_error"] += 1
@@ -1376,8 +1476,9 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             if response.status == 400:
                 err_text = error_body.decode("utf-8", "replace").lower()
                 if protocol == "openai":
-                    for optional_key in ("stream_options", "response_format", "max_tokens", "temperature", "top_p"):
-                        if optional_key in err_text and optional_key in request_payload and strip_depth < MAX_400_STRIP_DEPTH:
+                    for optional_key in ("stream_options", "reasoning_effort", "response_format", "max_tokens", "temperature", "top_p"):
+                        matches_err = (optional_key in err_text) or (optional_key == "reasoning_effort" and "reasoning" in err_text)
+                        if matches_err and optional_key in request_payload and strip_depth < MAX_400_STRIP_DEPTH:
                             trimmed = dict(request_payload)
                             trimmed.pop(optional_key, None)
                             with STATS_LOCK:
@@ -1409,7 +1510,15 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         if protocol == "openai":
             chat_path = getattr(self.server, "chat_path", "/v1/chat/completions") or "/v1/chat/completions"
             upstream_url = f"{self.server.upstream_base}{chat_path}"
-            request_payload = gemini_to_openai_request(gemini_payload, candidate, is_stream)
+            max_output_cap = getattr(self.server, "max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
+            reasoning_effort = getattr(self.server, "reasoning_effort", "")
+            request_payload = gemini_to_openai_request(
+                gemini_payload,
+                candidate,
+                is_stream,
+                max_output_cap=max_output_cap,
+                reasoning_effort=reasoning_effort,
+            )
         else:
             candidate_path = replace_model_in_path(clean_path, candidate) if candidate != primary_model else clean_path
             upstream_url = self.server.upstream_base + candidate_path
@@ -1418,8 +1527,8 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             upstream_url, candidate, bearer_key, request_payload, protocol, is_stream, clean_path
         )
         return response, status_code, error_body, retryable, retry_after, protocol
-    def forward_with_resilience(self, clean_path, primary_model, bearer_key, payload, is_stream):
-        candidates = build_failover_candidates(primary_model, self.server)
+    def forward_with_resilience(self, clean_path, primary_model, bearer_key, payload, is_stream, original_model=""):
+        candidates = build_failover_candidates(primary_model, self.server, original_model)
         if not candidates:
             upstream_url = self.server.upstream_base + clean_path
             response, status_code, error_body, _, _ = self.send_single_attempt(
@@ -1571,13 +1680,19 @@ def main():
     server.auth_prefix = config["auth_prefix"]
     server.extra_headers = config["extra_headers"]
     server.cache_path = config["cache_path"]
+    server.max_output_tokens = config["max_output_tokens"]
     server.upstream_timeout = config["upstream_timeout"]
     server.failover_enabled = config["failover_enabled"]
+    server.fallback_models = config["fallback_models"]
     server.cooldown_seconds = config["cooldown_seconds"]
     server.max_retry_wait = config["max_retry_wait"]
     server.retry_deadline_seconds = config["retry_deadline_seconds"]
     server.strict_stream_termination = config["strict_stream_termination"]
     server.min_interval_ms = config["min_interval_ms"]
+    server.reasoning_effort = config["reasoning_effort"]
+    server.tier_lite_model = config["tier_lite_model"]
+    server.tier_flash_model = config["tier_flash_model"]
+    server.tier_pro_model = config["tier_pro_model"]
     def handle_signal(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, handle_signal)

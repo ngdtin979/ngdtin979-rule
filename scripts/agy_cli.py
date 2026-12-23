@@ -665,6 +665,7 @@ def print_provider_help():
             "  status [<id>]                Alias for key-status",
             "  clear-key [<id>]             Stop proxy and delete saved API key",
             "  sync [<id>]                  Sync /v1/models into provider settings.json",
+            "  config [<id>] [options]      Show or tune proxy/model settings (--set K=V, --unset K, --model M)",
             "  models [<id>]                List available models for provider",
             "  start|stop|restart [<id>]    Control provider background proxy",
             "  stats|logs [<id>]            Inspect provider proxy stats or logs",
@@ -845,6 +846,104 @@ def handle_provider_command(args):
             stop_proxy(manifest, resolved)
         agy_providers.clear_provider_key(manifest)
         print(f"API key cleared for '{manifest['id']}'")
+        return 0
+    if subcmd == "config":
+        parser = argparse.ArgumentParser(prog="agy provider config")
+        parser.add_argument("provider_id", nargs="?", default="")
+        parser.add_argument("--set", dest="set_items", action="append", default=[])
+        parser.add_argument("--unset", dest="unset_items", action="append", default=[])
+        parser.add_argument("--model", default=None)
+        parser.add_argument("--no-sync", action="store_true")
+        parser.add_argument("--json", dest="as_json", action="store_true")
+        parsed = parser.parse_args(rest)
+        has_mutations = bool(parsed.set_items or parsed.unset_items or parsed.model is not None)
+        try:
+            manifest = resolve_target_api_provider(providers, parsed.provider_id, allow_prompt=not has_mutations)
+        except ValueError as err:
+            print(f"ERROR: {err}", file=sys.stderr)
+            return 1
+        pid = manifest["id"]
+        if has_mutations:
+            previous_env = agy_providers.resolve_provider_env(manifest)
+            updates = []
+            unsets = list(parsed.unset_items or [])
+            for raw_item in (parsed.set_items or []):
+                if "=" not in raw_item:
+                    print(f"ERROR: --set expects KEY=VALUE, got '{raw_item}'.", file=sys.stderr)
+                    return 1
+                raw_key, raw_value = raw_item.split("=", 1)
+                updates.append((raw_key, raw_value))
+            if parsed.model is not None:
+                if parsed.model.strip():
+                    updates.append(("AGY_DEFAULT_MODEL", parsed.model.strip()))
+                else:
+                    unsets.append("AGY_DEFAULT_MODEL")
+            try:
+                env_file, changed_keys, needs_sync, needs_proxy_restart = agy_providers.update_provider_config(
+                    manifest, updates=updates, unset_keys=unsets
+                )
+            except ValueError as err:
+                print(f"ERROR: {err}", file=sys.stderr)
+                return 1
+            print(f"CONFIG_UPDATED: {pid} -> {env_file}")
+            print(f"CHANGED_KEYS: {', '.join(changed_keys)}")
+            resolved_env = agy_providers.resolve_provider_env(manifest)
+            paths = agy_providers.get_provider_paths(pid)
+            if needs_sync and resolved_env["api_key"] and not parsed.no_sync:
+                sync_rc = agy_models_filler.sync_provider_models(
+                    manifest,
+                    print_table=True,
+                    write_report=paths["report_file"],
+                )
+                if sync_rc != 0:
+                    return sync_rc
+                desired_default = str(resolved_env.get("default_model") or "").strip()
+                if desired_default and os.path.isfile(paths["settings_file"]):
+                    try:
+                        with open(paths["settings_file"], "r", encoding="utf-8") as handle:
+                            settings_data = json.load(handle)
+                        actual_default = str(settings_data.get("model") or "")
+                        if actual_default != desired_default:
+                            print(f"WARNING: Configured AGY_DEFAULT_MODEL '{desired_default}' not found in synced catalog; active default is '{actual_default}'.", file=sys.stderr)
+                    except Exception:
+                        pass
+            elif needs_sync and not resolved_env["api_key"]:
+                print(f"NOTE: Key not configured yet; changes will apply when 'agy provider set-key {pid}' or 'sync' runs.")
+            if manifest["kind"] == "proxy" and needs_proxy_restart:
+                prev_host = previous_env["proxy_host"]
+                prev_port = int(previous_env["proxy_port"])
+                new_host = resolved_env["proxy_host"]
+                new_port = int(resolved_env["proxy_port"])
+                if fetch_proxy_health(prev_host, prev_port) is not None:
+                    runtime = get_proxy_runtime_files(pid, prev_host, prev_port)
+                    if count_remaining_sessions(runtime["sessions_dir"]) == 0:
+                        stop_proxy(manifest, previous_env)
+                        start_proxy(manifest, resolved_env)
+                        print(f"Proxy '{pid}' restarted at http://{new_host}:{new_port}")
+                    else:
+                        print(f"NOTE: Active sessions using proxy; run 'agy provider restart {pid}' once idle.")
+            return 0
+        rows, resolved_env = agy_providers.resolve_provider_config_view(manifest)
+        paths = agy_providers.get_provider_paths(pid)
+        key_state = f"configured (length: {len(resolved_env['api_key'])})" if resolved_env["api_key"] else "missing"
+        if parsed.as_json:
+            payload = {
+                "provider": pid,
+                "kind": manifest["kind"],
+                "env_file": paths["env_file"],
+                "key_status": key_state,
+                "settings": {row["key"]: {"value": row["value"], "source": row["source"]} for row in rows},
+            }
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+            return 0
+        print(f"PROVIDER_CONFIG: {pid} ({manifest['kind']})")
+        print(f"ENV_FILE: {paths['env_file']}")
+        print(f"KEY_STATUS: {key_state}")
+        print("KEY | VALUE | SOURCE")
+        print("--- | --- | ---")
+        for row in rows:
+            val_display = row["value"] if row["value"] != "" else "(unset)"
+            print(f"{row['key']} | {val_display} | {row['source']}")
         return 0
     if subcmd == "sync":
         candidate_id = rest[0] if rest and not rest[0].startswith("-") else ""

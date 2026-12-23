@@ -46,7 +46,15 @@ Use this skill to manage providers (`google` default, `vilao`, and custom OpenAI
    - Optional flags on `agy provider add`: `--kind proxy|direct_gemini`, `--protocol auto|openai|gemini`, `--models-path /v1/models`, `--chat-path /v1/chat/completions`, `--auth-header Authorization`, `--auth-prefix "Bearer "`, `--key-prefix ""`, `--port <port>`, `--static-models id1,id2`.
    - Remove custom provider: `agy provider remove <id>` (built-in `google` and `vilao` cannot be removed).
 
-4. **Change Default Provider (`default`), Sync (`sync`), or Clear Key (`clear`)**:
+4. **Tune Proxy and Model Config (`config`)**:
+   - Inspect effective settings safely (never prints API keys): `agy provider config <provider>`
+   - Update tuning variables (`AGY_MAX_CONTEXT`, `AGY_MAX_OUTPUT_TOKENS`, `AGY_INCLUDE_MODELS`, `AGY_EXCLUDE_MODELS`, `AGY_EXTRA_MODELS`, `AGY_FAILOVER`, `AGY_FALLBACK_MODELS`, `AGY_REASONING_EFFORT`, `AGY_UPSTREAM_TIMEOUT`, `AGY_TIER_*_MODEL`, etc.) and default model without touching raw secrets:
+     ```bash
+     agy provider config <provider> --set AGY_MAX_CONTEXT=256000 --set AGY_REASONING_EFFORT=medium --model <model_id>
+     agy provider config <provider> --unset AGY_INCLUDE_MODELS
+     ```
+
+5. **Change Default Provider (`default`), Sync (`sync`), or Clear Key (`clear-key`)**:
    - Default provider: `agy provider default google` (or `vilao`, or `<id>`).
    - Sync models: `agy provider sync <provider>` then `agy provider key-status <provider>`.
    - Clear key: `agy provider clear-key <provider>`.

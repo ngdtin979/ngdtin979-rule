@@ -12,10 +12,10 @@
 - `skills/agy-provider/SKILL.md`: Global skill `/agy-provider` quản lý key, sync model và thêm/xóa nhà cung cấp.
 - `skills/auto-compact/SKILL.md`: Global skill `/auto-compact` lưu `MEMORY.md`, nén hội thoại nhàn rỗi (`agy conversations compact`) và tạo lệnh `/compact`.
 - `hooks/hooks.json` & `hooks/auto_compact_guard.py`: Hook `PreInvocation` đọc token từ `transcript.jsonl` nhắc nén theo ngưỡng + cooldown.
-- `scripts/agy_providers.py`: Registry nhà cung cấp (`google`, `vilao`, `providers.d/*.json`), lưu key (`chmod 600` / ACL) và chuẩn hóa biến `AGY_*`.
-- `scripts/agy_models_filler.py`: Đồng bộ `/v1/models` + `EXTRA_MODELS` + `static_models` (lọc `EXCLUDE_MODELS`, cache schema v9).
-- `scripts/agy_proxy.py`: Proxy HTTP/1.1 đa nhà cung cấp dịch Gemini <-> OpenAI, pool keep-alive, strip HTTP 400, retry/cooldown 429.
-- `scripts/agy_cli.py`, `scripts/agy`, `scripts/agy.ps1`, `scripts/agy.cmd`: Bộ khởi chạy `agy` thống nhất, chọn nhà cung cấp TTY/cờ `--provider`/mặc định non-TTY, fast-path cho lệnh native.
+- `scripts/agy_providers.py`: Registry nhà cung cấp (`google`, `vilao`, `providers.d/*.json`), lưu key/config (`chmod 600` / ACL) và chuẩn hóa biến `AGY_*`.
+- `scripts/agy_models_filler.py`: Đồng bộ `/v1/models` + `EXTRA_MODELS` + `static_models` (lọc glob `INCLUDE`/`EXCLUDE_MODELS`, cache schema v10).
+- `scripts/agy_proxy.py`: Proxy HTTP/1.1 dịch Gemini <-> OpenAI, pool keep-alive, ánh xạ `thinkingConfig`/`reasoning_effort`, failover `AGY_FALLBACK_MODELS`, strip HTTP 400 và retry/cooldown 429.
+- `scripts/agy_cli.py`, `scripts/agy`, `scripts/agy.ps1`, `scripts/agy.cmd`: Bộ khởi chạy `agy` thống nhất, lệnh `agy provider config`, chọn nhà cung cấp TTY/non-TTY và fast-path lệnh native.
 - `tests/test_bootstrap.sh` & `.github/workflows/bootstrap-guards.yml`: Kiểm thử đầu-cuối, PTY selector, migration, HTTP loopback/hook và CI.
 
 ## 3. Lệnh Build, Kiểm thử & Triển khai
@@ -36,5 +36,5 @@
 - `agy provider models` luôn trộn 25 model builtin của `agy`, nên cổng kiểm tra đồng bộ bắt buộc là `MODELS_COUNT` trong `agy provider key-status`.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
-- Đã triển khai `agy` đa nhà cung cấp trên VPS (`google` mặc định, `vilao` cổng `18789`, `tokenrouter` cổng `18790`) và kiểm thử `bash tests/test_bootstrap.sh` đạt `ALL_CHECKS_PASSED`.
-- Chuẩn bị phát hành bản `v3.0.0` (commit, push `main`, tag `v3.0.0`, tạo GitHub Release và đồng bộ `~/.config/ngdtin979-rule`).
+- Đã triển khai `agy` đa nhà cung cấp trên VPS (`google` mặc định, `vilao` cổng `18789`, `tokenrouter` cổng `18790`) và nâng cấp cấu hình proxy/model (`agy provider config`, lọc glob `INCLUDE`/`EXCLUDE_MODELS`, `reasoning_effort`, `AGY_FALLBACK_MODELS`, `AGY_MAX_OUTPUT_TOKENS`, schema v10).
+- Kiểm thử `bash tests/test_bootstrap.sh` đạt `ALL_CHECKS_PASSED`.

@@ -299,8 +299,26 @@ class StubUpstreamHandler(http.server.BaseHTTPRequestHandler):
                         "model_type": "text",
                         "pricing_mode": "request",
                         "active": True,
+                        "context_length": 131072,
+                        "max_completion_tokens": 32768,
                         "model_options": {"supports_tools": True, "supports_vision": False},
-                    }
+                    },
+                    {
+                        "id": "opc/claude-sonnet-4.6",
+                        "provider_prefix": "opc",
+                        "model_type": "text",
+                        "pricing_mode": "token",
+                        "active": True,
+                        "top_provider": {"context_length": 200000, "max_completion_tokens": 64000},
+                        "architecture": {"input_modalities": ["text", "image"]},
+                        "supported_parameters": ["tools", "reasoning"],
+                    },
+                    {
+                        "id": "legacy/blocked-model",
+                        "provider_prefix": "legacy",
+                        "model_type": "text",
+                        "active": True,
+                    },
                 ]
             }).encode("utf-8")
             self.send_response(200)
@@ -315,14 +333,23 @@ class StubUpstreamHandler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         req_obj = json.loads(self.rfile.read(length).decode("utf-8"))
         upstream_calls.append(req_obj)
-        if "stream_options" in req_obj:
-            err = json.dumps({"error": {"message": "stream_options unsupported"}}).encode("utf-8")
-            self.send_response(400)
+        if req_obj.get("model") == "opc/primary-503":
+            err = json.dumps({"error": {"message": "primary overloaded"}}).encode("utf-8")
+            self.send_response(503)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(err)))
             self.end_headers()
             self.wfile.write(err)
             return
+        for unsupported in ("stream_options", "reasoning_effort"):
+            if unsupported in req_obj:
+                err = json.dumps({"error": {"message": f"{unsupported} unsupported"}}).encode("utf-8")
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(err)))
+                self.end_headers()
+                self.wfile.write(err)
+                return
         sse_body = (
             b'data: {"choices":[{"delta":{"content":"ok"},"index":0}]}\n\n'
             b'data: {"choices":[{"delta":{},"finish_reason":"stop","index":0}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}\n\n'
@@ -353,9 +380,40 @@ try:
         capture_output=True,
         check=True,
     )
-    assert "Total models loaded into /model (unfiltered): 1" in set_key_res.stdout, set_key_res.stdout
+    assert "Total models loaded into /model (unfiltered): 3" in set_key_res.stdout, set_key_res.stdout
+    bad_cfg_secret = subprocess.run([agy_bin, "provider", "config", "openrouter", "--set", "AGY_OPENROUTER_API_KEY=nope"], text=True, capture_output=True)
+    assert bad_cfg_secret.returncode != 0 and "set-key" in bad_cfg_secret.stderr, bad_cfg_secret.stderr
+    bad_cfg_unknown = subprocess.run([agy_bin, "provider", "config", "openrouter", "--set", "AGY_UNKNOWN_OPTION=1"], text=True, capture_output=True)
+    assert bad_cfg_unknown.returncode != 0, bad_cfg_unknown.stderr
+    cfg_set_res = subprocess.run(
+        [
+            agy_bin, "provider", "config", "openrouter",
+            "--set", "AGY_INCLUDE_MODELS=opc/*",
+            "--set", "AGY_EXCLUDE_MODELS=*-sonnet-*",
+            "--set", "AGY_MAX_CONTEXT=128000",
+            "--set", "AGY_MAX_OUTPUT_TOKENS=32768",
+            "--set", "reasoning_effort=high",
+            "--model", "opc/deepseek-v4.1-flash",
+        ],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert "CONFIG_UPDATED: openrouter" in cfg_set_res.stdout, cfg_set_res.stdout
+    cfg_json_res = subprocess.run([agy_bin, "provider", "config", "openrouter", "--json"], text=True, capture_output=True, check=True)
+    assert "or-test-key-987654321" not in cfg_json_res.stdout
+    config_payload = json.loads(cfg_json_res.stdout)
+    assert config_payload["settings"]["AGY_MAX_CONTEXT"]["value"] == "128000"
+    assert config_payload["settings"]["AGY_MAX_OUTPUT_TOKENS"]["value"] == "32768"
+    assert config_payload["settings"]["AGY_REASONING_EFFORT"]["value"] == "high"
+    assert config_payload["settings"]["AGY_DEFAULT_MODEL"]["value"] == "opc/deepseek-v4.1-flash"
+    or_env_mode = os.stat(os.path.join(home_dir, ".config", "agy-providers", "state", "openrouter", "env")).st_mode & 0o777
+    assert or_env_mode == 0o600, oct(or_env_mode)
     key_stat = subprocess.run([agy_bin, "provider", "key-status", "openrouter"], text=True, capture_output=True, check=True)
     assert "KEY_STATUS: configured" in key_stat.stdout and "MODELS_COUNT: 1" in key_stat.stdout, key_stat.stdout
+    subprocess.run([agy_bin, "provider", "config", "openrouter", "--unset", "AGY_INCLUDE_MODELS", "--unset", "AGY_EXCLUDE_MODELS"], text=True, capture_output=True, check=True)
+    key_stat_all = subprocess.run([agy_bin, "provider", "key-status", "openrouter"], text=True, capture_output=True, check=True)
+    assert "MODELS_COUNT: 3" in key_stat_all.stdout, key_stat_all.stdout
     rc_pty_or, out_pty_or = run_pty([agy_bin, "-p", "pty-or"], "openrouter\n")
     assert rc_pty_or == 0, out_pty_or
     assert "STUB_LAUNCH:" in out_pty_or, out_pty_or
@@ -405,28 +463,69 @@ try:
     proxy_server.upstream_protocol = "auto"
     proxy_server.cache_path = DummyServer.cache_path
     proxy_server.upstream_timeout = 30
+    proxy_server.max_output_tokens = 32768
     proxy_server.failover_enabled = True
+    proxy_server.fallback_models = ["opc/deepseek-v4.1-flash"]
     proxy_server.cooldown_seconds = 60
     proxy_server.max_retry_wait = 10
     proxy_server.retry_deadline_seconds = 5
     proxy_server.strict_stream_termination = True
     proxy_server.min_interval_ms = 0
+    proxy_server.reasoning_effort = ""
+    proxy_server.tier_pro_model = "opc/deepseek-v4.1-flash"
     proxy_thread = threading.Thread(target=proxy_server.serve_forever, daemon=True)
     proxy_thread.start()
     try:
         client = http.client.HTTPConnection("127.0.0.1", proxy_server.server_port, timeout=10)
-        client.request("POST", "/v1beta/models/pro:streamGenerateContent?alt=sse", body=json.dumps({"contents": [{"role": "user", "parts": [{"text": "hi"}]}]}), headers={"Content-Type": "application/json"})
+        client.request(
+            "POST",
+            "/v1beta/models/pro:streamGenerateContent?alt=sse",
+            body=json.dumps({
+                "contents": [{"role": "user", "parts": [{"text": "hi"}]}],
+                "generationConfig": {"maxOutputTokens": 60000, "thinkingConfig": {"thinkingBudget": 4096}},
+            }),
+            headers={"Content-Type": "application/json"},
+        )
         resp = client.getresponse()
         body = resp.read().decode("utf-8")
         assert resp.status == 200 and '"text": "ok"' in body and '"finishReason": "STOP"' in body, (resp.status, body)
-        assert len(upstream_calls) == 2 and upstream_calls[0]["model"] == "opc/deepseek-v4.1-flash"
+        assert len(upstream_calls) == 3, upstream_calls
+        assert upstream_calls[0]["model"] == "opc/deepseek-v4.1-flash"
+        assert upstream_calls[0]["max_tokens"] == 32768
+        assert upstream_calls[0].get("reasoning_effort") == "medium"
+        assert "stream_options" not in upstream_calls[1] and upstream_calls[1].get("reasoning_effort") == "medium"
+        assert "reasoning_effort" not in upstream_calls[2]
         client.close()
+        client_failover = http.client.HTTPConnection("127.0.0.1", proxy_server.server_port, timeout=10)
+        client_failover.request(
+            "POST",
+            "/v1beta/models/opc%2Fprimary-503:streamGenerateContent?alt=sse",
+            body=json.dumps({"contents": [{"role": "user", "parts": [{"text": "failover"}]}]}),
+            headers={"Content-Type": "application/json"},
+        )
+        resp_failover = client_failover.getresponse()
+        body_failover = resp_failover.read().decode("utf-8")
+        assert resp_failover.status == 200 and '"text": "ok"' in body_failover, (resp_failover.status, body_failover)
+        client_failover.close()
         client2 = http.client.HTTPConnection("127.0.0.1", proxy_server.server_port, timeout=10)
         client2.request("GET", "/health")
         health_resp = client2.getresponse()
         health_data = json.loads(health_resp.read().decode("utf-8"))
         assert health_resp.status == 200 and health_data["provider"] == "openrouter" and health_data["strict_stream_termination"] is True
+        assert health_data["max_output_tokens"] == 32768 and health_data["fallback_models"] == ["opc/deepseek-v4.1-flash"]
         client2.close()
+        client3 = http.client.HTTPConnection("127.0.0.1", proxy_server.server_port, timeout=10)
+        client3.request("GET", "/stats")
+        stats_resp = client3.getresponse()
+        stats_data = json.loads(stats_resp.read().decode("utf-8"))
+        assert stats_resp.status == 200 and "opc/primary-503 -> opc/deepseek-v4.1-flash" in stats_data["failover_routes"], stats_data
+        client3.close()
+        client4 = http.client.HTTPConnection("127.0.0.1", proxy_server.server_port, timeout=10)
+        client4.request("GET", "/v1beta/models")
+        models_resp = client4.getresponse()
+        models_data = json.loads(models_resp.read().decode("utf-8"))
+        assert models_resp.status == 200 and models_data["models"][0]["outputTokenLimit"] == 32768, models_data
+        client4.close()
     finally:
         proxy_server.shutdown()
         proxy_server.server_close()
