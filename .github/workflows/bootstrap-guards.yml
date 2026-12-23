@@ -22,7 +22,7 @@ jobs:
       - name: Assert every POSIX file is stored with LF and has zero CR bytes
         run: |
           failures=0
-          for target_file in scripts/agy-vilao scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py hooks/auto_compact_guard.py tests/test_bootstrap.sh; do
+          for target_file in scripts/agy scripts/agy_providers.py scripts/agy_models_filler.py scripts/agy_proxy.py scripts/agy_cli.py hooks/auto_compact_guard.py tests/test_bootstrap.sh; do
             if [ ! -f "${target_file}" ]; then
               echo "MISSING ${target_file}"
               failures=$((failures + 1))
@@ -39,18 +39,18 @@ jobs:
             exit 1
           fi
           echo "LINE_ENDINGS_OK"
-      - name: Assert every shell script parses
+      - name: Assert every shell and Python script parses
         run: |
-          bash -n scripts/agy-vilao
+          bash -n scripts/agy
           bash -n tests/test_bootstrap.sh
-          python3 -m py_compile scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py hooks/auto_compact_guard.py
+          python3 -m py_compile scripts/agy_providers.py scripts/agy_models_filler.py scripts/agy_proxy.py scripts/agy_cli.py hooks/auto_compact_guard.py
           python3 -c 'import json; json.load(open("hooks/hooks.json", "r", encoding="utf-8"))'
           echo "SYNTAX_OK"
-      - name: Assert the wrapper runs without the agy binary present
+      - name: Assert the wrapper runs without the native agy binary present
         run: |
-          wrapper_output=$(scripts/agy-vilao help 2>&1 || true)
+          wrapper_output=$(scripts/agy provider help 2>&1 || true)
           printf '%s\n' "${wrapper_output}"
-          if ! printf '%s' "${wrapper_output}" | grep -q "Usage: agy-vilao"; then
+          if ! printf '%s' "${wrapper_output}" | grep -F "Usage: agy" >/dev/null; then
             echo "FAIL the wrapper does not print its usage banner without agy installed"
             exit 1
           fi
@@ -61,15 +61,15 @@ jobs:
       - name: Refuse a CRLF copy so the guard above is proven able to fail
         run: |
           mkdir -p "${RUNNER_TEMP}/negative"
-          sed 's/$/\r/' scripts/agy-vilao > "${RUNNER_TEMP}/negative/agy-vilao.crlf"
-          carriage_return_count=$(tr -cd '\r' < "${RUNNER_TEMP}/negative/agy-vilao.crlf" | wc -c)
-          line_feed_count=$(tr -cd '\n' < "${RUNNER_TEMP}/negative/agy-vilao.crlf" | wc -c)
+          sed 's/$/\r/' scripts/agy > "${RUNNER_TEMP}/negative/agy.crlf"
+          carriage_return_count=$(tr -cd '\r' < "${RUNNER_TEMP}/negative/agy.crlf" | wc -c)
+          line_feed_count=$(tr -cd '\n' < "${RUNNER_TEMP}/negative/agy.crlf" | wc -c)
           echo "negative_control_cr=${carriage_return_count} lf=${line_feed_count}"
           if [ "${carriage_return_count}" -eq 0 ]; then
             echo "FAIL the negative control was not converted to CRLF, so the control proves nothing"
             exit 1
           fi
-          if bash -n "${RUNNER_TEMP}/negative/agy-vilao.crlf" 2>"${RUNNER_TEMP}/negative/error.txt"; then
+          if bash -n "${RUNNER_TEMP}/negative/agy.crlf" 2>"${RUNNER_TEMP}/negative/error.txt"; then
             echo "FAIL the syntax check accepted a CRLF file, so the guard cannot detect this defect"
             exit 1
           fi
@@ -78,7 +78,7 @@ jobs:
       - name: Assert the documented install targets all exist
         run: |
           missing=0
-          for required_file in AGENTS.md ANTIGRAVITY_SETUP.md AGY_VILAO_PROXY.md MEMORY_TEMPLATE.md skills/vilao-api/SKILL.md skills/auto-compact/SKILL.md hooks/hooks.json hooks/auto_compact_guard.py scripts/agy-vilao scripts/agy-vilao.ps1 scripts/agy-vilao.cmd scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py; do
+          for required_file in AGENTS.md ANTIGRAVITY_SETUP.md AGY_PROVIDERS.md MEMORY_TEMPLATE.md skills/agy-provider/SKILL.md skills/auto-compact/SKILL.md hooks/hooks.json hooks/auto_compact_guard.py scripts/agy scripts/agy.ps1 scripts/agy.cmd scripts/agy_providers.py scripts/agy_models_filler.py scripts/agy_proxy.py scripts/agy_cli.py; do
             if [ -f "${required_file}" ]; then
               echo "OK ${required_file}"
             else
@@ -105,22 +105,24 @@ jobs:
             echo "FAIL MEMORY.md is ${memory_bytes} bytes, over the 6000 byte limit"
             exit 1
           fi
-      - name: Refuse legacy provider or Termux/PRoot agy references
+      - name: Refuse retired scripts or stale references
         run: |
-          stale_count=$(grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode|bfly/gemini-3\.8-flash" AGENTS.md ANTIGRAVITY_SETUP.md AGY_VILAO_PROXY.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills hooks scripts --exclude-dir="__pycache__" | wc -l)
-          echo "stale_references=${stale_count}"
-          if [ "${stale_count}" -ne 0 ]; then
-            echo "FAIL stale legacy or Termux/PRoot agy references remain"
-            grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode|bfly/gemini-3\.8-flash" AGENTS.md ANTIGRAVITY_SETUP.md AGY_VILAO_PROXY.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills hooks scripts --exclude-dir="__pycache__"
+          stale_count=$(grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|agy_vilao_proxy\.py|vilao_models_filler\.py|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode|bfly/gemini-3\.8-flash" AGENTS.md ANTIGRAVITY_SETUP.md AGY_PROVIDERS.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills hooks scripts --exclude-dir="__pycache__" | wc -l)
+          retired_count=$(grep -rnEi "skills/vilao-api|AGY_VILAO_PROXY\.md|agy-vilao-proxy|scripts/agy-vilao|agy-vilao\.ps1|agy-vilao\.cmd|\bagy-vilao\b|AGY_VILAO_|VILAO_SURVEY|GEMINI\.md|fast[-_]sync" AGENTS.md ANTIGRAVITY_SETUP.md AGY_PROVIDERS.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills hooks scripts --exclude-dir="__pycache__" | wc -l)
+          echo "stale_references=${stale_count} retired_references=${retired_count}"
+          if [ "${stale_count}" -ne 0 ] || [ "${retired_count}" -ne 0 ]; then
+            echo "FAIL retired or stale references remain"
             exit 1
           fi
-          if [ -e scripts/agy_vilao_ctl.sh ]; then
-            echo "FAIL scripts/agy_vilao_ctl.sh still exists"
-            exit 1
-          fi
+          for retired in scripts/agy-vilao scripts/agy-vilao.ps1 scripts/agy-vilao.cmd scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py skills/vilao-api/SKILL.md AGY_VILAO_PROXY.md; do
+            if [ -e "${retired}" ]; then
+              echo "FAIL ${retired} still exists"
+              exit 1
+            fi
+          done
       - name: Assert zero blank lines in shipped code files
         run: |
-          for code_file in scripts/agy-vilao scripts/agy-vilao.ps1 scripts/agy-vilao.cmd scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py hooks/auto_compact_guard.py tests/test_bootstrap.sh; do
+          for code_file in scripts/agy scripts/agy.ps1 scripts/agy.cmd scripts/agy_providers.py scripts/agy_models_filler.py scripts/agy_proxy.py scripts/agy_cli.py hooks/auto_compact_guard.py tests/test_bootstrap.sh; do
             blank_count=$(grep -c '^[[:space:]]*$' "${code_file}" || true)
             echo "${code_file} blank=${blank_count}"
             if [ "${blank_count}" -ne 0 ]; then

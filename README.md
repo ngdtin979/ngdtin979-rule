@@ -19,36 +19,42 @@ If the user sent you this repository URL (`https://github.com/ngdtin979/ngdtin97
    }
    ```
 2. **Read `~/.config/ngdtin979-rule/BOOTSTRAP.md` and execute Steps 0 to 6 completely** (Step 0 is the preflight file check and must run first):
-   - Install **Root Rules globally** directly into `~/.gemini/AGENTS.md` and `~/.gemini/config/rules/`, the global `/vilao-api` and `/auto-compact` skills under `~/.gemini/config/skills/`, and the threshold-gated `auto-compact` hook (`~/.gemini/config/hooks.json` + `~/.gemini/config/hooks/auto_compact_guard.py`) (do NOT manually create per-project `./AGENTS.md` files).
-   - Install the portable `agy-vilao` proxy directly from `~/.config/ngdtin979-rule/scripts/`.
-   - **DO NOT stop to ask the user for an API key.** If a key (`sk-...` in the prompt, `~/.config/agy-vilao-proxy/env`, or `$VILAO_API_KEY`) is already present, configure it and run `agy-vilao sync`; otherwise finish setup and tell the user they can add their key anytime with `/vilao-api <sk-...>` (or `agy-vilao set-key` in terminal). Never echo real API keys in chat replies, logs, `MEMORY.md`, or repository files.
+   - Install **Root Rules globally** directly into `~/.gemini/AGENTS.md` and `~/.gemini/config/rules/`, the global `/agy-provider` and `/auto-compact` skills under `~/.gemini/config/skills/`, and the threshold-gated `auto-compact` hook (`~/.gemini/config/hooks.json` + `~/.gemini/config/hooks/auto_compact_guard.py`) (do NOT manually create per-project `./AGENTS.md` files).
+   - Install the unified multi-provider `agy` toolchain directly from `~/.config/ngdtin979-rule/scripts/` (preserving the native `agy` binary).
+   - **DO NOT stop to ask the user for an API key.** If a key (`sk-...` in the prompt, `~/.config/agy-providers/state/vilao/env`, or `$VILAO_API_KEY`) is already present, configure it and run `agy provider sync vilao`; otherwise finish setup and tell the user they can add keys or new providers anytime with `/agy-provider` or `agy provider set-key <id>`. Never echo real API keys in chat replies, logs, `MEMORY.md`, or repository files.
 
 ---
 
-Bộ quy tắc kỹ thuật toàn cục (Root Rules) và bộ cài đặt tự động cho **Antigravity (`agy`)** kết hợp **proxy trực tiếp tới Vilao AI (`https://api.vilao.ai`, lệnh `agy-vilao`, đồng bộ toàn bộ `/v1/models` đã đăng ký trên key)** trên Linux, macOS và Windows (PowerShell).
+Bộ quy tắc kỹ thuật toàn cục (Root Rules) và toolchain đa nhà cung cấp cho **Antigravity (`agy`)**: gọi trực tiếp `agy` để chọn **`google` (mặc định)**, **`vilao`** (`https://api.vilao.ai`), hoặc thêm nhà cung cấp OpenAI/Gemini mới qua `agy provider add` trên Linux, macOS và Windows (PowerShell).
 
-## Cách Dùng Nhanh Trên Máy Mới
+## Cách Dùng Nhanh
 
-Mở **Antigravity (`agy`)** ở bất kỳ thư mục nào và dán 1 dòng duy nhất:
+- **Cài đặt tự động (không hỏi key):** Mở `agy` và dán `https://github.com/ngdtin979/ngdtin979-rule` (hoặc kèm `<sk-KEY-THAT-CUA-BAN>` để tự cấu hình luôn `vilao`).
+- **Khởi chạy trực tiếp `agy`:**
+  - `agy` (interactive terminal): hiện menu chọn `[1] google (default)` / `[2] vilao` / nhà cung cấp tùy chọn.
+  - `agy --provider vilao -p "Reply OK"` hoặc `AGY_PROVIDER=vilao agy`: chọn thẳng nhà cung cấp không cần menu.
+  - Lệnh không TTY / pipe hoặc lệnh hệ thống (`agy conversations ...`, `agy usage`, `agy update`): tự mặc định `google` hoặc chuyển thẳng binary gốc.
+- **Quản lý & mở rộng nhà cung cấp:**
+  - `agy provider list` — xem danh sách nhà cung cấp, trạng thái key, proxy và `MODELS_COUNT`
+  - `agy provider add <id> --upstream <https://api.example.com/v1>` — thêm nhà cung cấp mới
+  - `agy provider set-key <id>` / `agy provider sync <id>` / `agy provider key-status <id>`
+  - `agy provider default <id>` — đổi nhà cung cấp mặc định
 
-- **Tự động 100% không cần hỏi lại:** `https://github.com/ngdtin979/ngdtin979-rule <sk-KEY-THAT-CUA-BAN>` (thay phần trong ngoặc nhọn bằng key thật; đừng dán nguyên mẫu `sk-YOUR_VILAO_API_KEY` vì `agy-vilao set-key` sẽ từ chối giá trị mẫu đó)
-- **Cài sẵn toàn bộ Root Rules + `agy-vilao` + lệnh `/vilao-api` (không hỏi key):** `https://github.com/ngdtin979/ngdtin979-rule` -> sau đó nhập key bất kỳ lúc nào bằng `/vilao-api <sk-...>` trong `agy` hoặc `agy-vilao set-key` ngoài terminal.
-
-Tài liệu & tạo API key Vilao AI: `https://vilao.ai/vi/docs/quickstart` (Base URL: `https://api.vilao.ai/v1`; nhớ subscribe model vào API key tại Marketplace / API Keys -> Subscriptions).
+Tài liệu & tạo API key Vilao AI: `https://vilao.ai/vi/docs/quickstart` (Base URL: `https://api.vilao.ai/v1`).
 
 ## Danh sách Tệp
 
 | Tệp | Vai trò |
 | :--- | :--- |
-| `BOOTSTRAP.md` | Kịch bản 7 bước (gồm Bước 0 preflight) để Antigravity tự cài Root Rules (`~/.gemini/`), không hỏi API key và cài `agy-vilao` từ `scripts/` cho cả Linux/macOS lẫn Windows |
+| `BOOTSTRAP.md` | Kịch bản 7 bước (gồm Bước 0 preflight) cài đặt Root Rules, skill, hook và bộ `agy` đa nhà cung cấp cho Linux/macOS/Windows |
 | `AGENTS.md` | Bộ quy tắc toàn cục (`~/.gemini/AGENTS.md`) |
-| `ANTIGRAVITY_SETUP.md` | Hướng dẫn tối ưu Root Rules (`~/.gemini/`), `settings.json` và tùy chọn `agy-vilao` |
-| `AGY_VILAO_PROXY.md` | Hướng dẫn thiết lập proxy cho Antigravity CLI (`agy-vilao`) kết nối `https://api.vilao.ai` |
+| `ANTIGRAVITY_SETUP.md` | Hướng dẫn tối ưu Root Rules (`~/.gemini/`), `settings.json` và `agy` đa nhà cung cấp |
+| `AGY_PROVIDERS.md` | Đặc tả kiến trúc đa nhà cung cấp, proxy nội bộ và hướng dẫn đo context model |
 | `MEMORY_TEMPLATE.md` | Mẫu chuẩn 6 mục cho tệp `./MEMORY.md` ở thư mục gốc dự án |
 | `MEMORY.md` | Tri thức hiện hành của dự án `ngdtin979-rule` |
-| `skills/vilao-api/SKILL.md` | Global Skill đăng ký lệnh `/vilao-api` trong `agy` để lưu/kiểm tra/xóa API key |
-| `skills/auto-compact/SKILL.md` | Global Skill đăng ký lệnh `/auto-compact` để lưu `MEMORY.md`, nén hội thoại nhàn rỗi và tạo lệnh `/compact` có trọng tâm |
-| `hooks/` | Hook `PreInvocation` (`hooks.json`, `auto_compact_guard.py`) tự động cảnh báo nén ngữ cảnh theo ngưỡng token |
-| `scripts/` | Mã nguồn chuẩn di động (`vilao_models_filler.py`, `agy_vilao_proxy.py`, `agy-vilao`, `agy-vilao.ps1`, `agy-vilao.cmd`) |
-| `tests/test_bootstrap.sh` | Kiểm thử đầu-cuối quy trình bootstrap và hợp đồng proxy/wrapper |
+| `skills/agy-provider/SKILL.md` | Global Skill `/agy-provider` quản lý key, model và thêm nhà cung cấp mới |
+| `skills/auto-compact/SKILL.md` | Global Skill `/auto-compact` lưu `MEMORY.md`, nén hội thoại nhàn rỗi và tạo lệnh `/compact` |
+| `hooks/` | Hook `PreInvocation` (`hooks.json`, `auto_compact_guard.py`) cảnh báo nén ngữ cảnh theo ngưỡng token |
+| `scripts/` | Toolchain thống nhất (`agy_providers.py`, `agy_models_filler.py`, `agy_proxy.py`, `agy_cli.py`, `agy`, `agy.ps1`, `agy.cmd`) |
+| `tests/test_bootstrap.sh` | Kiểm thử đầu-cuối quy trình bootstrap, selector `agy`, migration và proxy/hook loopback |
 | `.github/workflows/bootstrap-guards.yml` | CI kiểm tra xuống dòng, cú pháp và ràng buộc bootstrap trên GitHub Actions |

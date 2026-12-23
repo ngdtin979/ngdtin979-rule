@@ -7,59 +7,21 @@ import sys
 import time
 import urllib.error
 import urllib.request
-HOME_DIR = os.path.expanduser("~")
-DEFAULT_ENV_PATH = os.path.join(HOME_DIR, ".config", "agy-vilao-proxy", "env")
-DEFAULT_OUTPUT_SETTINGS = os.path.join(HOME_DIR, ".config", "agy-vilao-proxy", "settings.json")
-DEFAULT_CACHE_PATH = os.path.join(HOME_DIR, ".config", "agy-vilao-proxy", "models_cache.json")
-DEFAULT_BASE_SETTINGS = os.path.join(HOME_DIR, ".gemini", "antigravity-cli", "settings.json")
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+import agy_providers
 DEFAULT_UPSTREAM_BASE = "https://api.vilao.ai"
 DEFAULT_MAX_CONTEXT = 256000
 MIN_MAX_CONTEXT = 64000
 MAX_MAX_CONTEXT = 1000000
-SCHEMA_VERSION = 8
-def load_env_file(env_path):
-    values = {}
-    if not os.path.isfile(env_path):
-        return values
-    with open(env_path, "r", encoding="utf-8") as handle:
-        for raw_line in handle:
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            key = key.strip()
-            value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-                value = value[1:-1]
-            values[key] = value
-    return values
+SCHEMA_VERSION = 9
 def normalize_upstream_root(raw_url):
-    cleaned = str(raw_url or "").strip().rstrip("/")
-    if cleaned.endswith("/v1"):
-        cleaned = cleaned[:-3].rstrip("/")
-    return cleaned or DEFAULT_UPSTREAM_BASE
-def resolve_setting(setting_name, file_values, default_value=""):
-    env_value = os.environ.get(setting_name, "").strip()
-    if env_value:
-        return env_value
-    file_value = file_values.get(setting_name, "").strip()
-    if file_value:
-        return file_value
-    return default_value
-def resolve_api_key(env_path):
-    file_values = load_env_file(env_path)
-    return resolve_setting("VILAO_API_KEY", file_values)
-def resolve_upstream_base(cli_value, env_path):
-    raw = str(cli_value or "").strip()
-    if not raw:
-        file_values = load_env_file(env_path)
-        raw = resolve_setting("VILAO_UPSTREAM_BASE", file_values)
-    return normalize_upstream_root(raw)
-def resolve_max_context(cli_value, env_path):
+    return agy_providers.normalize_upstream_root(raw_url, DEFAULT_UPSTREAM_BASE)
+def resolve_max_context(cli_value, resolved_env):
     if cli_value and cli_value > 0:
         return min(max(int(cli_value), MIN_MAX_CONTEXT), MAX_MAX_CONTEXT)
-    file_values = load_env_file(env_path)
-    raw = resolve_setting("AGY_VILAO_MAX_CONTEXT", file_values)
+    raw = str(resolved_env.get("max_context") or "").strip()
     if raw:
         try:
             return min(max(int(raw), MIN_MAX_CONTEXT), MAX_MAX_CONTEXT)
@@ -67,7 +29,7 @@ def resolve_max_context(cli_value, env_path):
             pass
     return DEFAULT_MAX_CONTEXT
 def http_get_json(url, headers=None, timeout_seconds=20):
-    request_headers = {"User-Agent": "agy-vilao-models-filler/1.0"}
+    request_headers = {"User-Agent": "agy-models-filler/2.0"}
     if headers:
         request_headers.update(headers)
     request = urllib.request.Request(url, headers=request_headers, method="GET")
@@ -97,14 +59,17 @@ def parse_exclude_models(raw_value):
 def parse_extra_models(raw_value):
     if not raw_value:
         return []
-    try:
-        parsed = json.loads(raw_value)
-    except ValueError as err:
-        print(f"WARNING: AGY_VILAO_EXTRA_MODELS is not valid JSON ({err}); ignoring it.", file=sys.stderr)
-        return []
-    raw_items = parsed.get("models") if isinstance(parsed, dict) else parsed
+    if isinstance(raw_value, list):
+        raw_items = raw_value
+    else:
+        try:
+            parsed = json.loads(raw_value)
+        except ValueError as err:
+            print(f"WARNING: EXTRA_MODELS is not valid JSON ({err}); ignoring it.", file=sys.stderr)
+            return []
+        raw_items = parsed.get("models") if isinstance(parsed, dict) else parsed
     if not isinstance(raw_items, list):
-        print("WARNING: AGY_VILAO_EXTRA_MODELS must be a list of model objects; ignoring it.", file=sys.stderr)
+        print("WARNING: EXTRA_MODELS must be a list of model objects; ignoring it.", file=sys.stderr)
         return []
     extra_models = []
     for raw_item in raw_items:
@@ -185,16 +150,6 @@ def build_settings_payload(selected_models, base_settings_path, output_settings_
         if preserved_key in base:
             merged[preserved_key] = base[preserved_key]
     return merged
-def write_text_atomic(path, content):
-    parent = os.path.dirname(path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    tmp_path = f"{path}.tmp.{os.getpid()}"
-    with open(tmp_path, "w", encoding="utf-8") as handle:
-        handle.write(content)
-    os.replace(tmp_path, path)
-def write_json_atomic(path, payload):
-    write_text_atomic(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 def compute_extra_models_signature(extra_models):
     return json.dumps(extra_models or [], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 def count_configured_models(settings_path):
@@ -205,13 +160,15 @@ def count_configured_models(settings_path):
         return 0
     custom = (data.get("customModelsConfig") or {}).get("customModels") or {}
     return len(custom) if isinstance(custom, dict) else 0
-def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, expected_max_context, expected_upstream, expected_extra_model_ids=None, expected_extra_signature=None, expected_exclude_models=None):
+def is_cache_fresh(cache_path, output_settings_path, max_age_seconds, now_ts, expected_max_context, expected_upstream, expected_extra_model_ids=None, expected_extra_signature=None, expected_exclude_models=None, expected_provider_id=None):
     if max_age_seconds <= 0 or not os.path.isfile(cache_path) or not os.path.isfile(output_settings_path):
         return False
     try:
         with open(cache_path, "r", encoding="utf-8") as handle:
             cache = json.load(handle)
         if int(cache.get("schema_version") or 0) != SCHEMA_VERSION:
+            return False
+        if expected_provider_id and str(cache.get("provider_id") or "") != str(expected_provider_id):
             return False
         if int(cache.get("max_context_cap") or 0) != int(expected_max_context):
             return False
@@ -236,9 +193,10 @@ def format_model_type_label(item):
     return item.get("model_type") or "openai"
 def format_provider_label(item):
     return item.get("provider_prefix") or item.get("owned_by") or "-"
-def render_models_table(selected_models, upstream_base):
+def render_models_table(selected_models, upstream_base, provider_id=""):
+    header = f"Provider /v1/models Snapshot ({provider_id}: {upstream_base})" if provider_id else f"Provider /v1/models Snapshot ({upstream_base})"
     lines = [
-        f"Provider /v1/models Snapshot ({upstream_base})",
+        header,
         f"Total models loaded into /model (unfiltered): {len(selected_models)}",
         "# | Model | Type | Provider | Pricing | Context",
         "--- | --- | --- | --- | --- | ---",
@@ -253,11 +211,12 @@ def render_models_table(selected_models, upstream_base):
 def write_survey_report(report_path, cache_data, now_ts):
     utc_str = datetime.datetime.fromtimestamp(now_ts, tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     upstream_base = cache_data.get("upstream_base", DEFAULT_UPSTREAM_BASE)
+    provider_id = cache_data.get("provider_id", "provider")
     selected_models = cache_data.get("selected_models", [])
     lines = [
-        "# Bao cao Danh sach Model Live (agy-vilao)",
+        f"# Danh sach Model Live ({provider_id})",
         "",
-        f"Cap nhat luc: `{utc_str}` | Upstream: `{upstream_base}` | Tong model tren `/v1/models`: `{len(selected_models)}`",
+        f"Cap nhat luc: `{utc_str}` | Upstream: `{upstream_base}` | Tong model: `{len(selected_models)}`",
         "",
         "| Hang | Model | Type | Provider | Pricing | Context |",
         "| :--- | :--- | :--- | :--- | :--- | :--- |",
@@ -268,59 +227,16 @@ def write_survey_report(report_path, cache_data, now_ts):
         pricing_mode = item.get("pricing_mode") or "-"
         ctx = str(item.get("context") or "default")
         lines.append(f"| {rank} | `{item['id']}` | `{type_label}` | `{provider_label}` | `{pricing_mode}` | {ctx} |")
-    write_text_atomic(report_path, "\n".join(lines) + "\n")
-def main():
-    parser = argparse.ArgumentParser(description="Sync /v1/models from Vilao AI into agy-vilao settings.json")
-    parser.add_argument("--env-file", default=DEFAULT_ENV_PATH)
-    parser.add_argument("--output-settings", default=DEFAULT_OUTPUT_SETTINGS)
-    parser.add_argument("--cache-file", default=DEFAULT_CACHE_PATH)
-    parser.add_argument("--base-settings", default=DEFAULT_BASE_SETTINGS)
-    parser.add_argument("--upstream", default="")
-    parser.add_argument("--max-context", type=int, default=0)
-    parser.add_argument("--refresh-if-stale", type=int, default=0)
-    parser.add_argument("--fast-sync", action="store_true")
-    parser.add_argument("--print-table", action="store_true")
-    parser.add_argument("--write-report", default="")
-    parser.add_argument("--allow-empty", action="store_true")
-    args = parser.parse_args()
-    now_ts = time.time()
-    max_context_cap = resolve_max_context(args.max_context, args.env_file)
-    upstream_base = resolve_upstream_base(args.upstream, args.env_file)
-    env_values = load_env_file(args.env_file)
-    configured_extra_models = parse_extra_models(resolve_setting("AGY_VILAO_EXTRA_MODELS", env_values))
-    exclude_models = parse_exclude_models(resolve_setting("AGY_VILAO_EXCLUDE_MODELS", env_values))
-    exclude_set = set(exclude_models)
-    extra_model_ids = [item["id"] for item in configured_extra_models if item["id"] not in exclude_set]
-    extra_signature = compute_extra_models_signature([item for item in configured_extra_models if item["id"] not in exclude_set])
-    if args.refresh_if_stale > 0 and is_cache_fresh(args.cache_file, args.output_settings, args.refresh_if_stale, now_ts, max_context_cap, upstream_base, extra_model_ids, extra_signature, exclude_models):
-        if args.print_table or args.write_report:
-            with open(args.cache_file, "r", encoding="utf-8") as handle:
-                cached = json.load(handle)
-            if args.print_table:
-                print(render_models_table(cached.get("selected_models", []), upstream_base))
-            if args.write_report:
-                write_survey_report(args.write_report, cached, now_ts)
-        return 0
-    api_key = resolve_api_key(args.env_file)
-    if not api_key:
-        print(f"ERROR: VILAO_API_KEY is missing. Set it in env or {args.env_file}.", file=sys.stderr)
-        return 1
-    models_url = f"{upstream_base}/v1/models"
-    try:
-        v1_payload = http_get_json(models_url, {"Authorization": f"Bearer {api_key}"}, 15)
-    except urllib.error.HTTPError as err:
-        print(f"ERROR: {models_url} returned HTTP {err.code}", file=sys.stderr)
-        return 1
-    except Exception as err:
-        print(f"ERROR: Failed to fetch {models_url}: {err}", file=sys.stderr)
-        return 1
-    raw_models = v1_payload.get("data", []) or []
+    agy_providers.write_text_atomic(report_path, "\n".join(lines) + "\n")
+def normalize_catalog_entries(raw_models, static_and_extra_models, exclude_set):
     selected_models = []
     seen_ids = set()
     for raw in raw_models:
         if not isinstance(raw, dict):
             continue
-        model_id = str(raw.get("id") or "").strip()
+        model_id = str(raw.get("id") or raw.get("name") or "").strip()
+        if model_id.startswith("models/"):
+            model_id = model_id[7:]
         if not model_id or model_id in seen_ids or model_id in exclude_set:
             continue
         seen_ids.add(model_id)
@@ -337,14 +253,14 @@ def main():
             "pricing_mode": str(raw.get("pricing_mode") or "").strip().lower(),
             "active": bool(raw["active"]) if isinstance(raw.get("active"), bool) else True,
             "model_options": model_options,
-            "context": int(raw.get("context") or raw.get("context_length") or 0),
-            "max_output": int(raw.get("max_output") or 0),
+            "context": int(raw.get("context") or raw.get("context_length") or raw.get("inputTokenLimit") or 0),
+            "max_output": int(raw.get("max_output") or raw.get("outputTokenLimit") or 0),
             "owned_by": str(raw.get("owned_by") or "").strip(),
             "supported_endpoint_types": [str(item).strip().lower() for item in endpoint_types if str(item).strip()],
             "pricing": raw.get("pricing") or {},
             "family": infer_family(model_id),
         })
-    for extra_item in configured_extra_models:
+    for extra_item in static_and_extra_models:
         if extra_item["id"] in seen_ids or extra_item["id"] in exclude_set:
             continue
         seen_ids.add(extra_item["id"])
@@ -365,21 +281,97 @@ def main():
             "family": infer_family(extra_item["id"]),
             "source": "extra",
         })
-    if not selected_models and not args.allow_empty:
-        existing_count = count_configured_models(args.output_settings)
+    return selected_models
+def sync_provider_models(
+    manifest,
+    env_file="",
+    output_settings="",
+    cache_file="",
+    base_settings="",
+    upstream="",
+    max_context=0,
+    refresh_if_stale=0,
+    print_table=False,
+    write_report="",
+    allow_empty=False,
+):
+    provider_id = manifest["id"]
+    paths = agy_providers.get_provider_paths(provider_id)
+    effective_env = env_file or paths["env_file"]
+    effective_output = output_settings or paths["settings_file"]
+    effective_cache = cache_file or paths["cache_file"]
+    effective_base = base_settings or agy_providers.get_base_agy_settings_path()
+    resolved_env = agy_providers.resolve_provider_env(manifest, effective_env)
+    now_ts = time.time()
+    max_context_cap = resolve_max_context(max_context, resolved_env)
+    upstream_base = normalize_upstream_root(upstream or resolved_env["upstream_base"])
+    static_models = parse_extra_models(manifest.get("static_models") or [])
+    env_extra_models = parse_extra_models(resolved_env.get("extra_models", ""))
+    configured_extra_models = env_extra_models + static_models
+    exclude_models = parse_exclude_models(resolved_env.get("exclude_models", ""))
+    exclude_set = set(exclude_models)
+    filtered_extra = [item for item in configured_extra_models if item["id"] not in exclude_set]
+    extra_model_ids = [item["id"] for item in filtered_extra]
+    extra_signature = compute_extra_models_signature(filtered_extra)
+    if refresh_if_stale > 0 and is_cache_fresh(
+        effective_cache,
+        effective_output,
+        refresh_if_stale,
+        now_ts,
+        max_context_cap,
+        upstream_base,
+        extra_model_ids,
+        extra_signature,
+        exclude_models,
+        provider_id,
+    ):
+        if print_table or write_report:
+            with open(effective_cache, "r", encoding="utf-8") as handle:
+                cached = json.load(handle)
+            if print_table:
+                print(render_models_table(cached.get("selected_models", []), upstream_base, provider_id))
+            if write_report:
+                write_survey_report(write_report, cached, now_ts)
+        return 0
+    api_key = resolved_env.get("api_key", "")
+    if not api_key:
+        print(f"ERROR: API key for provider '{provider_id}' is missing. Set it with 'agy provider set-key {provider_id}'.", file=sys.stderr)
+        return 1
+    models_path = str(manifest.get("models_path") if "models_path" in manifest else "/v1/models").strip()
+    raw_models = []
+    models_url = ""
+    if models_path:
+        if not models_path.startswith("/"):
+            models_path = "/" + models_path
+        models_url = f"{upstream_base}{models_path}"
+        auth_header = manifest.get("auth_header") or "Authorization"
+        auth_prefix = manifest.get("auth_prefix", "Bearer ")
+        request_headers = dict(manifest.get("extra_headers") or {})
+        request_headers[auth_header] = f"{auth_prefix}{api_key}"
+        try:
+            v1_payload = http_get_json(models_url, request_headers, 15)
+        except urllib.error.HTTPError as err:
+            print(f"ERROR: {models_url} returned HTTP {err.code}", file=sys.stderr)
+            return 1
+        except Exception as err:
+            print(f"ERROR: Failed to fetch {models_url}: {err}", file=sys.stderr)
+            return 1
+        raw_models = v1_payload.get("data") or v1_payload.get("models") or []
+    selected_models = normalize_catalog_entries(raw_models, configured_extra_models, exclude_set)
+    if not selected_models and not allow_empty:
+        existing_count = count_configured_models(effective_output)
         if existing_count > 0:
             print(
-                f"ERROR: {models_url} returned 0 models while {existing_count} models are already configured. "
-                f"Keeping {args.output_settings} and {args.cache_file} unchanged so the model list survives a bad "
-                "response. Check token permissions/group on the provider, then re-run sync. "
-                "Pass --allow-empty to overwrite anyway.",
+                f"ERROR: {models_url or provider_id} returned 0 models while {existing_count} models are already configured. "
+                f"Keeping {effective_output} and {effective_cache} unchanged. Pass --allow-empty to overwrite.",
                 file=sys.stderr,
             )
             return 2
-    settings_payload = build_settings_payload(selected_models, args.base_settings, args.output_settings, max_context_cap)
-    write_json_atomic(args.output_settings, settings_payload)
+    settings_payload = build_settings_payload(selected_models, effective_base, effective_output, max_context_cap)
+    agy_providers.write_json_atomic(effective_output, settings_payload)
     cache_payload = {
         "schema_version": SCHEMA_VERSION,
+        "provider_id": provider_id,
         "generated_at": now_ts,
         "max_context_cap": max_context_cap,
         "upstream_base": upstream_base,
@@ -389,13 +381,45 @@ def main():
         "total_v1_models": len(selected_models),
         "selected_models": selected_models,
     }
-    write_json_atomic(args.cache_file, cache_payload)
-    if args.print_table:
-        print(render_models_table(selected_models, upstream_base))
-    if args.write_report:
-        write_survey_report(args.write_report, cache_payload, now_ts)
+    agy_providers.write_json_atomic(effective_cache, cache_payload)
+    if print_table:
+        print(render_models_table(selected_models, upstream_base, provider_id))
+    if write_report:
+        write_survey_report(write_report, cache_payload, now_ts)
     if not selected_models:
-        print(f"WARNING: {models_url} returned 0 models; subscribe at least one model to this API key in Vilao Console.", file=sys.stderr)
+        print(f"WARNING: {models_url or provider_id} returned 0 models; check model subscriptions on this API key.", file=sys.stderr)
     return 0
+def main():
+    parser = argparse.ArgumentParser(description="Sync /v1/models for an Antigravity provider into its settings.json")
+    parser.add_argument("--provider", default="vilao")
+    parser.add_argument("--env-file", default="")
+    parser.add_argument("--output-settings", default="")
+    parser.add_argument("--cache-file", default="")
+    parser.add_argument("--base-settings", default="")
+    parser.add_argument("--upstream", default="")
+    parser.add_argument("--max-context", type=int, default=0)
+    parser.add_argument("--refresh-if-stale", type=int, default=0)
+    parser.add_argument("--print-table", action="store_true")
+    parser.add_argument("--write-report", default="")
+    parser.add_argument("--allow-empty", action="store_true")
+    args = parser.parse_args()
+    providers = agy_providers.load_all_providers()
+    manifest = providers.get(args.provider)
+    if not manifest:
+        print(f"ERROR: Unknown provider '{args.provider}'.", file=sys.stderr)
+        return 1
+    return sync_provider_models(
+        manifest=manifest,
+        env_file=args.env_file,
+        output_settings=args.output_settings,
+        cache_file=args.cache_file,
+        base_settings=args.base_settings,
+        upstream=args.upstream,
+        max_context=args.max_context,
+        refresh_if_stale=args.refresh_if_stale,
+        print_table=args.print_table,
+        write_report=args.write_report,
+        allow_empty=args.allow_empty,
+    )
 if __name__ == "__main__":
     sys.exit(main())

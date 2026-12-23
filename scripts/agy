@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# AGY_PROVIDER_WRAPPER
+set -euo pipefail
+SHARE_DIR="${HOME}/.local/share/agy-providers"
+CLI_SCRIPT="${SHARE_DIR}/agy_cli.py"
+if [ ! -f "${CLI_SCRIPT}" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [ -f "${SCRIPT_DIR}/agy_cli.py" ]; then
+    CLI_SCRIPT="${SCRIPT_DIR}/agy_cli.py"
+  fi
+fi
+find_native_agy() {
+  if [ -n "${AGY_NATIVE_BIN:-}" ] && [ -x "${AGY_NATIVE_BIN}" ] && ! head -c 256 "${AGY_NATIVE_BIN}" 2>/dev/null | grep -F "AGY_PROVIDER_WRAPPER" >/dev/null; then
+    echo "${AGY_NATIVE_BIN}"
+    return 0
+  fi
+  local default_native="${SHARE_DIR}/native/agy"
+  if [ -x "${default_native}" ] && ! head -c 256 "${default_native}" 2>/dev/null | grep -F "AGY_PROVIDER_WRAPPER" >/dev/null; then
+    echo "${default_native}"
+    return 0
+  fi
+  local old_ifs="${IFS}"
+  IFS=":"
+  for dir_entry in ${PATH:-}; do
+    [ -n "${dir_entry}" ] || continue
+    local candidate="${dir_entry}/agy"
+    if [ -x "${candidate}" ] && [ -f "${candidate}" ] && ! head -c 256 "${candidate}" 2>/dev/null | grep -F "AGY_PROVIDER_WRAPPER" >/dev/null; then
+      IFS="${old_ifs}"
+      echo "${candidate}"
+      return 0
+    fi
+  done
+  IFS="${old_ifs}"
+  return 1
+}
+has_provider_flag() {
+  local arg
+  for arg in "$@"; do
+    case "${arg}" in
+      --provider|--provider=*|-P|-P=*)
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+if [ -z "${AGY_PROVIDER:-}" ] && [ "$#" -gt 0 ] && ! has_provider_flag "$@"; then
+  case "$1" in
+    --version|-v|--help|-h|acp|agent|agents|agentview|changelog|conversations|help|install|login|logout|mcp|mic-serve|plugin|plugins|remote-control|server|update|usage)
+      NATIVE_BIN=$(find_native_agy || true)
+      if [ -n "${NATIVE_BIN}" ]; then
+        exec "${NATIVE_BIN}" "$@"
+      fi
+      ;;
+  esac
+fi
+resolve_python_interpreter() {
+  local candidate
+  for candidate in python3 python py; do
+    if ! command -v "${candidate}" >/dev/null 2>&1; then
+      continue
+    fi
+    if "${candidate}" -c 'import sys; raise SystemExit(0 if sys.version_info[0] == 3 else 1)' >/dev/null 2>&1; then
+      echo "${candidate}"
+      return 0
+    fi
+  done
+  return 1
+}
+PYTHON_BIN="${AGY_PYTHON_BIN:-}"
+if [ -z "${PYTHON_BIN}" ]; then
+  PYTHON_BIN=$(resolve_python_interpreter || true)
+fi
+if [ -z "${PYTHON_BIN}" ]; then
+  echo "ERROR: no working Python 3 interpreter found. Install Python 3 or set AGY_PYTHON_BIN." >&2
+  exit 1
+fi
+exec "${PYTHON_BIN}" "${CLI_SCRIPT}" "$@"

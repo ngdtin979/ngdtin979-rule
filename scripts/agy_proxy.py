@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 import email.utils
 import http.client
 import http.server
@@ -15,9 +16,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-HOME_DIR = os.path.expanduser("~")
-DEFAULT_ENV_PATH = os.path.join(HOME_DIR, ".config", "agy-vilao-proxy", "env")
-DEFAULT_CACHE_PATH = os.path.join(HOME_DIR, ".config", "agy-vilao-proxy", "models_cache.json")
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+import agy_providers
+DEFAULT_ENV_PATH = agy_providers.get_provider_paths("vilao")["env_file"]
+DEFAULT_CACHE_PATH = agy_providers.get_provider_paths("vilao")["cache_file"]
 DEFAULT_UPSTREAM_BASE = "https://api.vilao.ai"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18789
@@ -65,6 +69,7 @@ STATS = {
 }
 CATALOG_CACHE_LOCK = threading.Lock()
 CATALOG_CACHE = {
+    "path": "",
     "mtime": -1.0,
     "lite": "",
     "flash": "",
@@ -201,7 +206,7 @@ def parse_bool_flag(raw_value, default_value):
         return True
     return default_value
 def strict_stream_termination_enabled(server=None):
-    env_raw = os.environ.get("AGY_VILAO_STRICT_STREAM_TERMINATION", "").strip()
+    env_raw = os.environ.get("AGY_STRICT_STREAM_TERMINATION", "").strip()
     if env_raw:
         return parse_bool_flag(env_raw, True)
     if server is not None and hasattr(server, "strict_stream_termination"):
@@ -213,71 +218,44 @@ def parse_clamped_int(raw_value, default_value, min_value, max_value):
     except ValueError:
         return default_value
     return min(max(parsed, min_value), max_value)
-def parse_model_list(raw_value):
-    result = []
-    for token in str(raw_value or "").split(","):
-        cleaned = token.strip()
-        if cleaned and cleaned not in result:
-            result.append(cleaned)
-    return result
 def normalize_upstream_root(raw_url):
-    cleaned = str(raw_url or "").strip().rstrip("/")
-    if cleaned.endswith("/v1"):
-        cleaned = cleaned[:-3].rstrip("/")
-    return cleaned or DEFAULT_UPSTREAM_BASE
-def load_env_file(env_path):
-    values = {}
-    if not os.path.isfile(env_path):
-        return values
-    with open(env_path, "r", encoding="utf-8") as handle:
-        for raw_line in handle:
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            key = key.strip()
-            value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-                value = value[1:-1]
-            values[key] = value
-    return values
-def resolve_setting(setting_name, file_values, default_value=""):
-    env_value = os.environ.get(setting_name, "").strip()
-    if env_value:
-        return env_value
-    file_value = file_values.get(setting_name, "").strip()
-    if file_value:
-        return file_value
-    return default_value
-def resolve_config():
-    file_values = load_env_file(DEFAULT_ENV_PATH)
-    api_key = resolve_setting("VILAO_API_KEY", file_values, "")
-    upstream = normalize_upstream_root(resolve_setting("VILAO_UPSTREAM_BASE", file_values, DEFAULT_UPSTREAM_BASE))
-    protocol = resolve_setting("AGY_VILAO_PROTOCOL", file_values, "auto").lower()
+    return agy_providers.normalize_upstream_root(raw_url, DEFAULT_UPSTREAM_BASE)
+def resolve_config(provider_id="vilao", env_file="", cache_file="", cli_overrides=None):
+    providers = agy_providers.load_all_providers()
+    manifest = providers.get(provider_id) or agy_providers.normalize_manifest({}, provider_id)
+    paths = agy_providers.get_provider_paths(provider_id)
+    effective_env = env_file or paths["env_file"]
+    effective_cache = cache_file or paths["cache_file"]
+    resolved = agy_providers.resolve_provider_env(manifest, effective_env)
+    overrides = cli_overrides or {}
+    protocol = str(overrides.get("protocol") or resolved["protocol"] or "auto").lower()
     if protocol not in ("auto", "openai", "gemini"):
         protocol = "auto"
-    host = resolve_setting("AGY_VILAO_PROXY_HOST", file_values, DEFAULT_HOST)
-    port = parse_clamped_int(resolve_setting("AGY_VILAO_PROXY_PORT", file_values, str(DEFAULT_PORT)), DEFAULT_PORT, 1024, 65535)
-    upstream_timeout = parse_clamped_int(resolve_setting("AGY_VILAO_UPSTREAM_TIMEOUT", file_values, str(DEFAULT_UPSTREAM_TIMEOUT)), DEFAULT_UPSTREAM_TIMEOUT, 30, 900)
-    failover_enabled = parse_bool_flag(resolve_setting("AGY_VILAO_FAILOVER", file_values, "1"), True)
-    cooldown_seconds = parse_clamped_int(resolve_setting("AGY_VILAO_COOLDOWN_SECONDS", file_values, str(DEFAULT_COOLDOWN_SECONDS)), DEFAULT_COOLDOWN_SECONDS, 5, 300)
-    max_retry_wait = parse_clamped_int(resolve_setting("AGY_VILAO_MAX_RETRY_WAIT", file_values, str(DEFAULT_MAX_RETRY_WAIT)), DEFAULT_MAX_RETRY_WAIT, 5, 120)
-    retry_deadline_seconds = parse_clamped_int(resolve_setting("AGY_VILAO_RETRY_DEADLINE_SECONDS", file_values, str(DEFAULT_RETRY_DEADLINE_SECONDS)), DEFAULT_RETRY_DEADLINE_SECONDS, 0, 120)
-    strict_stream_termination = parse_bool_flag(resolve_setting("AGY_VILAO_STRICT_STREAM_TERMINATION", file_values, "1"), True)
-    min_interval_ms = parse_clamped_int(resolve_setting("AGY_VILAO_MIN_INTERVAL_MS", file_values, str(DEFAULT_MIN_INTERVAL_MS)), DEFAULT_MIN_INTERVAL_MS, 0, 10000)
+    host = str(overrides.get("host") or resolved["proxy_host"] or DEFAULT_HOST)
+    port_raw = overrides.get("port") or resolved["proxy_port"] or str(DEFAULT_PORT)
+    upstream_raw = overrides.get("upstream") or resolved["upstream_base"] or DEFAULT_UPSTREAM_BASE
+    chat_path = str(overrides.get("chat_path") or manifest.get("chat_path") or "/v1/chat/completions").strip()
+    if chat_path and not chat_path.startswith("/"):
+        chat_path = "/" + chat_path
     return {
-        "api_key": api_key,
-        "upstream_base": upstream,
+        "provider_id": provider_id,
+        "api_key": resolved["api_key"],
+        "upstream_base": normalize_upstream_root(upstream_raw),
         "upstream_protocol": protocol,
+        "chat_path": chat_path,
+        "auth_header": str(overrides.get("auth_header") or manifest.get("auth_header") or "Authorization").strip(),
+        "auth_prefix": str(overrides.get("auth_prefix") if "auth_prefix" in overrides else manifest.get("auth_prefix", "Bearer ")),
+        "extra_headers": overrides.get("extra_headers") if isinstance(overrides.get("extra_headers"), dict) else dict(manifest.get("extra_headers") or {}),
+        "cache_path": effective_cache,
         "host": host,
-        "port": port,
-        "upstream_timeout": upstream_timeout,
-        "failover_enabled": failover_enabled,
-        "cooldown_seconds": cooldown_seconds,
-        "max_retry_wait": max_retry_wait,
-        "retry_deadline_seconds": retry_deadline_seconds,
-        "strict_stream_termination": strict_stream_termination,
-        "min_interval_ms": min_interval_ms,
+        "port": parse_clamped_int(port_raw, DEFAULT_PORT, 1024, 65535),
+        "upstream_timeout": parse_clamped_int(resolved["upstream_timeout"], DEFAULT_UPSTREAM_TIMEOUT, 30, 900),
+        "failover_enabled": parse_bool_flag(resolved["failover"], True),
+        "cooldown_seconds": parse_clamped_int(resolved["cooldown_seconds"], DEFAULT_COOLDOWN_SECONDS, 5, 300),
+        "max_retry_wait": parse_clamped_int(resolved["max_retry_wait"], DEFAULT_MAX_RETRY_WAIT, 5, 120),
+        "retry_deadline_seconds": parse_clamped_int(resolved["retry_deadline_seconds"], DEFAULT_RETRY_DEADLINE_SECONDS, 0, 120),
+        "strict_stream_termination": parse_bool_flag(resolved["strict_stream_termination"], True),
+        "min_interval_ms": parse_clamped_int(resolved["min_interval_ms"], DEFAULT_MIN_INTERVAL_MS, 0, 10000),
     }
 def coerce_max_output_tokens(value):
     try:
@@ -334,13 +312,14 @@ def infer_family_from_id(model_id):
         if family in lowered:
             return family
     return "other"
-def load_catalog_snapshot():
+def load_catalog_snapshot(server=None):
+    cache_path = getattr(server, "cache_path", "") or DEFAULT_CACHE_PATH
     with CATALOG_CACHE_LOCK:
         try:
-            mtime = os.path.getmtime(DEFAULT_CACHE_PATH)
+            mtime = os.path.getmtime(cache_path)
         except OSError:
-            return dict(CATALOG_CACHE)
-        if mtime == CATALOG_CACHE["mtime"]:
+            return dict(CATALOG_CACHE) if CATALOG_CACHE.get("path") == cache_path else {"selected_models": [], "model_map": {}, "lite": "", "flash": "", "pro": ""}
+        if mtime == CATALOG_CACHE["mtime"] and CATALOG_CACHE["path"] == cache_path:
             return dict(CATALOG_CACHE)
         selected_models = []
         model_map = {}
@@ -349,7 +328,7 @@ def load_catalog_snapshot():
         first_text_id = ""
         last_text_id = ""
         try:
-            with open(DEFAULT_CACHE_PATH, "r", encoding="utf-8") as handle:
+            with open(cache_path, "r", encoding="utf-8") as handle:
                 cache = json.load(handle)
             selected_models = cache.get("selected_models", []) or []
             for item in selected_models:
@@ -371,12 +350,10 @@ def load_catalog_snapshot():
             if not flash_candidate:
                 flash_candidate = first_text_id or (str(selected_models[0].get("id") or "").strip() if selected_models else "")
             if not pro_candidate:
-                # Prefer the flash tier before the last text id: with a mixed catalog the last id
-                # is an arbitrary model (here a pricier token-priced one), so "pro" would silently
-                # mean it; the last-text-id fallback only remains for a catalog with no text model.
                 pro_candidate = flash_candidate or last_text_id or (str(selected_models[-1].get("id") or "").strip() if selected_models else "")
         except Exception:
             pass
+        CATALOG_CACHE["path"] = cache_path
         CATALOG_CACHE["mtime"] = mtime
         CATALOG_CACHE["lite"] = flash_candidate
         CATALOG_CACHE["flash"] = flash_candidate
@@ -385,7 +362,7 @@ def load_catalog_snapshot():
         CATALOG_CACHE["model_map"] = model_map
         return dict(CATALOG_CACHE)
 def resolve_alias_for_tier(tier, server):
-    return load_catalog_snapshot().get(tier, "")
+    return load_catalog_snapshot(server).get(tier, "")
 def is_unsafe_model_id(model_id):
     if not model_id:
         return True
@@ -400,7 +377,7 @@ def resolve_request_route(clean_path, server):
     decoded_model = urllib.parse.unquote(raw_model)
     if is_unsafe_model_id(decoded_model):
         return clean_path, "", ""
-    snapshot = load_catalog_snapshot()
+    snapshot = load_catalog_snapshot(server)
     if decoded_model in snapshot.get("model_map", {}) or "/" in decoded_model:
         return f"{prefix}{raw_model}{suffix}", decoded_model, ""
     lowered = decoded_model.lower()
@@ -414,7 +391,7 @@ def resolve_request_route(clean_path, server):
         resolved_model = resolve_alias_for_tier(tier, server)
         if not resolved_model:
             fallback_model = next(iter(snapshot.get("model_map", {})), "")
-            print(f"[agy-vilao-proxy] WARNING alias tier={tier} requested={decoded_model} catalog=none using={fallback_model or '<none>'}", file=sys.stderr, flush=True)
+            print(f"[agy-proxy] WARNING alias tier={tier} requested={decoded_model} catalog=none using={fallback_model or '<none>'}", file=sys.stderr, flush=True)
             resolved_model = fallback_model
         if resolved_model:
             return f"{prefix}{resolved_model}{suffix}", resolved_model, decoded_model
@@ -422,7 +399,7 @@ def resolve_request_route(clean_path, server):
 def resolve_upstream_protocol(model_name, server):
     if server.upstream_protocol in ("openai", "gemini"):
         return server.upstream_protocol
-    snapshot = load_catalog_snapshot()
+    snapshot = load_catalog_snapshot(server)
     entry = snapshot.get("model_map", {}).get(model_name, {})
     endpoint_types = [str(item).strip().lower() for item in (entry.get("supported_endpoint_types") or [])]
     if "gemini" in endpoint_types:
@@ -509,13 +486,16 @@ def parse_retry_after_header(headers):
     except Exception:
         pass
     return 0.0
-def sanitize_error_text(text):
-    redacted = re.sub(r"sk-[A-Za-z0-9._-]+", "sk-REDACTED", str(text or ""))
+def sanitize_error_text(text, active_secret=""):
+    redacted = str(text or "")
+    if active_secret:
+        redacted = redacted.replace(active_secret, "REDACTED_KEY")
+    redacted = re.sub(r"(?:sk|gsk|nvapi|AIza)[A-Za-z0-9._-]+", "REDACTED_KEY", redacted)
     collapsed = re.sub(r"\s+", " ", redacted).strip()
     return collapsed[:240]
-def record_error(model_name, status_code, detail, original_model=""):
+def record_error(model_name, status_code, detail, original_model="", active_secret=""):
     timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    message = sanitize_error_text(detail)
+    message = sanitize_error_text(detail, active_secret)
     entry = {
         "timestamp": timestamp,
         "model": model_name,
@@ -528,13 +508,13 @@ def record_error(model_name, status_code, detail, original_model=""):
         STATS["recent_errors"].append(entry)
         if len(STATS["recent_errors"]) > MAX_RECENT_ERRORS:
             STATS["recent_errors"] = STATS["recent_errors"][-MAX_RECENT_ERRORS:]
-    print(f"[agy-vilao-proxy] {timestamp} HTTP {status_code} model={model_name} orig={original_model or '-'} msg={message}", file=sys.stderr, flush=True)
-def record_failover_event(from_model, to_model, reason):
+    print(f"[agy-proxy] {timestamp} HTTP {status_code} model={model_name} orig={original_model or '-'} msg={message}", file=sys.stderr, flush=True)
+def record_failover_event(from_model, to_model, reason, active_secret=""):
     timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     route_key = f"{from_model} -> {to_model}"
     with STATS_LOCK:
         STATS["failover_routes"][route_key] = STATS["failover_routes"].get(route_key, 0) + 1
-    print(f"[agy-vilao-proxy] {timestamp} FAILOVER {route_key} reason={sanitize_error_text(reason)}", file=sys.stderr, flush=True)
+    print(f"[agy-proxy] {timestamp} FAILOVER {route_key} reason={sanitize_error_text(reason, active_secret)}", file=sys.stderr, flush=True)
 def sanitize_json_schema(node, allow_nullable=True):
     if isinstance(node, list):
         return [sanitize_json_schema(item, allow_nullable=allow_nullable) for item in node]
@@ -901,7 +881,7 @@ def convert_openai_response_to_gemini(resp_obj):
         content_val = msg.get("content")
         if isinstance(content_val, str) and content_val:
             parts.append({"text": content_val})
-        for idx, tc in enumerate(msg.get("tool_calls") or []):
+        for tc in msg.get("tool_calls") or []:
             if not isinstance(tc, dict):
                 continue
             fn = tc.get("function") or {}
@@ -944,6 +924,12 @@ def record_usage(model_name, usage_obj):
 class ProxyHTTPServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    provider_id = "vilao"
+    cache_path = DEFAULT_CACHE_PATH
+    chat_path = "/v1/chat/completions"
+    auth_header = "Authorization"
+    auth_prefix = "Bearer "
+    extra_headers = {}
 class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, format_str, *args):
@@ -1116,6 +1102,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         if self.path == "/health":
             self.send_json(200, {
                 "status": "ok",
+                "provider": self.server.provider_id,
                 "upstream": self.server.upstream_base,
                 "protocol": self.server.upstream_protocol,
                 "port": self.server.server_port,
@@ -1138,13 +1125,14 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         if self.path == "/stats":
             with STATS_LOCK:
                 snapshot = json.loads(json.dumps(STATS))
+            snapshot["provider"] = self.server.provider_id
             snapshot["active_cooldowns"] = get_active_cooldowns()
             snapshot["uptime_seconds"] = round(time.time() - START_TIME, 2)
             self.send_json(200, snapshot)
             return
         if self.path.startswith("/v1beta/models"):
             models_list = []
-            snapshot = load_catalog_snapshot()
+            snapshot = load_catalog_snapshot(self.server)
             for item in snapshot.get("selected_models", []):
                 model_id = str(item.get("id") or "").strip()
                 if model_id:
@@ -1165,7 +1153,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             with STATS_LOCK:
                 STATS["requests_total"] += 1
                 STATS["requests_error"] += 1
-            record_error("unknown", 400, f"Invalid request body: {body_err}", "")
+            record_error("unknown", 400, f"Invalid request body: {body_err}", "", self.server.api_key)
             self.send_json(400, {"error": {"message": f"Invalid request body: {body_err}"}})
             return
         clean_path = normalize_path(self.path)
@@ -1178,7 +1166,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             with STATS_LOCK:
                 STATS["requests_total"] += 1
                 STATS["requests_error"] += 1
-            record_error("unknown", 400, f"Invalid JSON request: {err}", "")
+            record_error("unknown", 400, f"Invalid JSON request: {err}", "", self.server.api_key)
             self.send_json(400, {"error": {"message": f"Invalid JSON: {err}"}})
             return
         clean_path, model_name, original_model = resolve_request_route(clean_path, self.server)
@@ -1189,20 +1177,17 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 STATS["alias_routes"][route_key] = STATS["alias_routes"].get(route_key, 0) + 1
         incoming_key = self.headers.get("x-goog-api-key", "").strip()
         auth_header = self.headers.get("Authorization", "").strip()
-        if auth_header.lower().startswith("bearer "):
-            auth_token = auth_header[7:].strip()
-        else:
-            auth_token = ""
-        if incoming_key.startswith("sk-"):
+        auth_token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+        if incoming_key and incoming_key != "proxy-managed":
             bearer_key = incoming_key
-        elif auth_token.startswith("sk-"):
+        elif auth_token and auth_token != "proxy-managed":
             bearer_key = auth_token
         else:
             bearer_key = self.server.api_key
         if not bearer_key:
             with STATS_LOCK:
                 STATS["requests_error"] += 1
-            record_error(model_name or "unknown", 401, "Missing API key", original_model)
+            record_error(model_name or "unknown", 401, "Missing API key", original_model, self.server.api_key)
             self.send_json(401, {"error": {"message": "API key is not configured"}})
             return
         is_stream = ":streamGenerateContent" in clean_path
@@ -1210,7 +1195,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         if response is None:
             with STATS_LOCK:
                 STATS["requests_error"] += 1
-            record_error(served_model or model_name or "unknown", error_code, error_body.decode("utf-8", "replace"), original_model)
+            record_error(served_model or model_name or "unknown", error_code, error_body.decode("utf-8", "replace"), original_model, self.server.api_key)
             self.close_connection = True
             self.send_response(error_code if error_code > 0 else 502)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -1333,23 +1318,28 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
         pace_model_request(model_name, self.server.min_interval_ms)
         encoded_body = json.dumps(request_payload, ensure_ascii=False).encode("utf-8")
         accept_header = "text/event-stream" if is_stream else "application/json"
-        request = urllib.request.Request(
-            upstream_url,
-            data=encoded_body,
-            method="POST",
-            headers={
-                "Authorization": f"Bearer {bearer_key}",
-                "Content-Type": "application/json",
-                "Accept": accept_header,
-                "Accept-Encoding": "identity",
-                "User-Agent": "agy-vilao-proxy/1.0",
-                "Connection": "keep-alive",
-            },
-        )
+        request_headers = {
+            "Content-Type": "application/json",
+            "Accept": accept_header,
+            "Accept-Encoding": "identity",
+            "User-Agent": "agy-proxy/2.0",
+            "Connection": "keep-alive",
+        }
+        extra_headers = getattr(self.server, "extra_headers", None) or {}
+        for h_name, h_val in extra_headers.items():
+            request_headers[str(h_name)] = str(h_val)
+        if protocol == "gemini" and getattr(self.server, "auth_header", "Authorization").lower() == "authorization" and "generativelanguage.googleapis.com" in self.server.upstream_base.lower():
+            request_headers["x-goog-api-key"] = bearer_key
+        else:
+            auth_header_name = getattr(self.server, "auth_header", "Authorization") or "Authorization"
+            auth_prefix = getattr(self.server, "auth_prefix", "Bearer ")
+            request_headers[auth_header_name] = f"{auth_prefix}{bearer_key}"
         try:
             origin_key = self.server.upstream_base
-            request_path = urllib.parse.urlsplit(upstream_url).path or "/"
-            request_headers = dict(request.header_items())
+            parsed_url = urllib.parse.urlsplit(upstream_url)
+            request_path = parsed_url.path or "/"
+            if parsed_url.query:
+                request_path = f"{request_path}?{parsed_url.query}"
             raw_response = None
             connection = None
             for _ in range(2):
@@ -1417,7 +1407,8 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
     def attempt_candidate(self, clean_path, candidate, primary_model, primary_family, bearer_key, gemini_payload, is_stream):
         protocol = resolve_upstream_protocol(candidate, self.server)
         if protocol == "openai":
-            upstream_url = f"{self.server.upstream_base}/v1/chat/completions"
+            chat_path = getattr(self.server, "chat_path", "/v1/chat/completions") or "/v1/chat/completions"
+            upstream_url = f"{self.server.upstream_base}{chat_path}"
             request_payload = gemini_to_openai_request(gemini_payload, candidate, is_stream)
         else:
             candidate_path = replace_model_in_path(clean_path, candidate) if candidate != primary_model else clean_path
@@ -1453,7 +1444,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 clear_model_cooldown(candidate)
                 if candidate != primary_model:
                     reason = "primary_cooldown" if primary_was_cooling else f"http_{last_status}"
-                    record_failover_event(primary_model, candidate, reason)
+                    record_failover_event(primary_model, candidate, reason, self.server.api_key)
                 return response, status_code, b"", candidate, protocol
             last_status = status_code
             last_body = error_body
@@ -1484,7 +1475,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                     clear_model_cooldown(candidate)
                     if candidate != primary_model:
                         reason = "primary_cooldown" if primary_was_cooling else f"http_{last_status}"
-                        record_failover_event(primary_model, candidate, reason)
+                        record_failover_event(primary_model, candidate, reason, self.server.api_key)
                     return response, status_code, b"", candidate, protocol
                 last_status = status_code
                 last_body = error_body
@@ -1536,7 +1527,7 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
             if response is not None:
                 clear_model_cooldown(target_model)
                 if target_model != primary_model:
-                    record_failover_event(primary_model, target_model, "post_wait_failover")
+                    record_failover_event(primary_model, target_model, "post_wait_failover", self.server.api_key)
                 return response, status_code, b"", target_model, protocol
             last_status = status_code
             last_body = error_body
@@ -1551,14 +1542,35 @@ class ProxyRequestHandler(http.server.BaseHTTPRequestHandler):
                 set_model_cooldown(target_model, min(max(1.0, cooldown_duration), 120.0))
         return None, last_status, last_body, last_model, last_protocol
 def main():
-    config = resolve_config()
+    parser = argparse.ArgumentParser(description="Antigravity multi-provider normalization proxy")
+    parser.add_argument("--provider", default=os.environ.get("AGY_PROXY_PROVIDER", "vilao"))
+    parser.add_argument("--env-file", default="")
+    parser.add_argument("--cache-file", default="")
+    parser.add_argument("--host", default="")
+    parser.add_argument("--port", default="")
+    parser.add_argument("--upstream", default="")
+    parser.add_argument("--protocol", default="")
+    args = parser.parse_args()
+    overrides = {
+        "host": args.host,
+        "port": args.port,
+        "upstream": args.upstream,
+        "protocol": args.protocol,
+    }
+    config = resolve_config(args.provider, env_file=args.env_file, cache_file=args.cache_file, cli_overrides=overrides)
     if config["host"] not in ("127.0.0.1", "localhost"):
         print("ERROR: Proxy must bind to loopback only.", file=sys.stderr)
         return 1
     server = ProxyHTTPServer((config["host"], config["port"]), ProxyRequestHandler)
+    server.provider_id = config["provider_id"]
     server.api_key = config["api_key"]
     server.upstream_base = config["upstream_base"]
     server.upstream_protocol = config["upstream_protocol"]
+    server.chat_path = config["chat_path"]
+    server.auth_header = config["auth_header"]
+    server.auth_prefix = config["auth_prefix"]
+    server.extra_headers = config["extra_headers"]
+    server.cache_path = config["cache_path"]
     server.upstream_timeout = config["upstream_timeout"]
     server.failover_enabled = config["failover_enabled"]
     server.cooldown_seconds = config["cooldown_seconds"]
@@ -1570,7 +1582,7 @@ def main():
         threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
-    print(f"agy-vilao-proxy listening on http://{config['host']}:{config['port']} -> {config['upstream_base']} ({config['upstream_protocol']})", flush=True)
+    print(f"agy-proxy ({config['provider_id']}) listening on http://{config['host']}:{config['port']} -> {config['upstream_base']} ({config['upstream_protocol']})", flush=True)
     try:
         server.serve_forever()
     finally:

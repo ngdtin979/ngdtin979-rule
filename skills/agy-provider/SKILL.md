@@ -1,0 +1,57 @@
+---
+name: agy-provider
+description: Configure, add, inspect, switch, or remove Antigravity CLI providers (google, vilao, and custom OpenAI/Gemini endpoints) and manage API keys without exposing secrets. Use when the user invokes /agy-provider or asks to set, rotate, check, clear an API key, sync models, or add a new provider. Don't use for general Google OAuth login unless checking provider state.
+---
+# Antigravity Multi-Provider Manager (`/agy-provider`)
+
+Use this skill to manage providers (`google` default, `vilao`, and custom OpenAI/Gemini providers) directly via `agy provider` without exposing API keys in chat logs, `MEMORY.md`, or Git.
+
+## Platform Command Spelling
+
+- Linux, macOS: `agy provider <command>` (or `~/.local/bin/agy provider <command>`)
+- Windows PowerShell 5.1: `agy provider <command>` (`%USERPROFILE%\.local\bin\agy.cmd` ahead of `agy.exe` in `PATH`)
+
+## Instructions
+
+1. **Inspect Providers or Status (`status`, `list`, no argument)**:
+   - Run:
+     ```bash
+     agy provider list
+     agy provider key-status
+     ```
+   - Report registered providers, default provider, key status (`configured` or `missing`), proxy state, and `MODELS_COUNT`.
+   - Note: `MODELS_COUNT > 0` from `agy provider key-status <id>` is the real sync verification gate (unlike `agy provider models`, which always mixes `agy`'s builtin catalog).
+
+2. **Set or Rotate API Key (`<provider> <key>` or `set-key <provider>`)**:
+   - Ensure `~/.local/share/agy-providers/agy_cli.py` and `~/.local/bin/agy` (`agy.cmd` on Windows) are installed. If missing, follow `~/.config/ngdtin979-rule/BOOTSTRAP.md`.
+   - Save the key via stdin so it stays out of process listings:
+     ```bash
+     printf '%s\n' '<USER_KEY>' | agy provider set-key <provider>
+     ```
+     ```powershell
+     '<USER_KEY>' | agy provider set-key <provider>
+     ```
+   - Verify with:
+     ```bash
+     agy provider key-status <provider>
+     ```
+   - If sync returns HTTP `401`, tell the user the provider rejected the key. If `MODELS_COUNT` is `0` or requests return `402`/`403` on Vilao, tell the user to check balance (`Console -> Nap tien`) or model subscriptions (`Console -> LLM -> API Keys -> Subscriptions`, docs: `https://vilao.ai/vi/docs/quickstart`).
+
+3. **Add or Remove a Custom Provider (`add`, `remove`)**:
+   - Register any OpenAI-compatible or Gemini-compatible gateway declaratively into `~/.config/agy-providers/providers.d/<id>.json`:
+     ```bash
+     agy provider add <id> --upstream <https://api.example.com/v1>
+     printf '%s\n' '<USER_KEY>' | agy provider set-key <id>
+     ```
+   - Optional flags on `agy provider add`: `--kind proxy|direct_gemini`, `--protocol auto|openai|gemini`, `--models-path /v1/models`, `--chat-path /v1/chat/completions`, `--auth-header Authorization`, `--auth-prefix "Bearer "`, `--key-prefix ""`, `--port <port>`, `--static-models id1,id2`.
+   - Remove custom provider: `agy provider remove <id>` (built-in `google` and `vilao` cannot be removed).
+
+4. **Change Default Provider (`default`), Sync (`sync`), or Clear Key (`clear`)**:
+   - Default provider: `agy provider default google` (or `vilao`, or `<id>`).
+   - Sync models: `agy provider sync <provider>` then `agy provider key-status <provider>`.
+   - Clear key: `agy provider clear-key <provider>`.
+
+## Security Guardrails
+
+- NEVER echo, log, or commit any raw API key (`sk-...`, `gsk_...`, etc.) in responses, files, `MEMORY.md`, or Git.
+- NEVER modify `~/.gemini/antigravity-cli/settings.json` (`modelProvider` etc.) so Google Account sign-in remains intact.
