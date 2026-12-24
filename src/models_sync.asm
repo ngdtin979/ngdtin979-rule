@@ -2,8 +2,6 @@ bits 64
 default rel
 %include "src/abi.inc"
 extern free
-extern memset
-extern memcpy
 extern strlen
 extern strcmp
 extern snprintf
@@ -14,10 +12,8 @@ extern strftime
 extern sb_init
 extern sb_free
 extern sb_reset
-extern sb_append
 extern sb_append_cstr
 extern sb_append_char
-extern sb_append_i64
 extern cstr_dup
 extern cstr_eq
 extern cstr_ieq
@@ -33,15 +29,12 @@ extern is_regular_file
 extern read_file_all
 extern write_text_atomic
 extern arena_init
-extern arena_alloc
 extern arena_strdup
 extern arena_strdup_n
 extern arena_destroy
 extern json_new_obj
 extern json_new_arr
 extern json_new_str
-extern json_new_int
-extern json_new_bool
 extern json_arr_append
 extern json_obj_get
 extern json_obj_get_str
@@ -61,11 +54,7 @@ extern parse_config_list
 extern resolve_provider_env
 extern http_request_sync
 global infer_family
-global resolve_thinking_level_for_custom_model
-global matches_model_patterns
-global build_custom_model_entry
 global count_configured_models
-global render_models_table
 global sync_provider_models
 section .rodata
 s_empty: db 0
@@ -90,7 +79,6 @@ dq s_claude, s_deepseek, s_gemini, s_gpt, s_o1, s_o3, s_o4, s_qwen, s_glm, s_kim
 s_off: db "off", 0
 s_none: db "none", 0
 s_auto: db "auto", 0
-s_max_lo: db "max", 0
 s_xhigh_lo: db "xhigh", 0
 s_high_lo: db "high", 0
 s_med_lo: db "medium", 0
@@ -141,13 +129,11 @@ s_k_supp_vis: db "supports_vision", 0
 s_k_supp_tools: db "supports_tools", 0
 s_k_supp_think: db "supports_thinking", 0
 s_k_supp_ep: db "supported_endpoint_types", 0
-s_k_model_id: db "model_id", 0
 s_k_ppfx: db "provider_prefix", 0
 s_k_mtype: db "model_type", 0
 s_k_pmode: db "pricing_mode", 0
 s_k_active: db "active", 0
 s_k_owned: db "owned_by", 0
-s_k_pricing: db "pricing", 0
 s_k_family: db "family", 0
 s_text: db "text", 0
 s_openai: db "openai", 0
@@ -214,7 +200,6 @@ s_get_method: db "GET", 0
 s_hdr_ua: db "User-Agent: agy-models-filler/2.0", 0
 s_fmt_auth_hdr: db "%s: %s%s", 0
 s_auth_hdr_m: db "Authorization", 0
-s_fmt_kv_hdr: db "%s: %s", 0
 s_err_no_key: db "ERROR: API key for provider '%s' is missing. Set it with 'agy provider set-key %s'.", 10, 0
 s_err_http_code: db "ERROR: %s returned HTTP %ld", 10, 0
 s_err_fetch: db "ERROR: Failed to fetch %s (curl code %d)", 10, 0
@@ -1068,29 +1053,6 @@ preserved_base_keys:
 dq s_trustedWs, s_colorScheme, s_lightColor, s_darkColor, s_permissions, 0
 section .text
 ; internal helpers for table/report formatting
-format_model_type_label:
-push rbx
-mov rbx, rdi
-lea rsi, [rel s_k_supp_ep]
-call json_obj_get
-test rax, rax
-jz .mtype
-cmp qword [rax+JVAL_TYPE], J_ARR
-jne .mtype
-cmp qword [rax+JVAL_COUNT], 0
-jle .mtype
-; join array with ',' into caller's static? No pass sb! Re-signature: (item, arena)
-.mtype:
-mov rdi, rbx
-lea rsi, [rel s_k_mtype]
-lea rdx, [rel s_openai]
-call json_obj_get_str
-cmp byte [rax], 0
-jne .done
-lea rax, [rel s_openai]
-.done:
-pop rbx
-ret
 append_model_type_label_sb:
 push rbx
 push r12

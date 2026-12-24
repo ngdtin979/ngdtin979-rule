@@ -20,17 +20,13 @@ global arena_alloc
 global arena_strdup
 global arena_strdup_n
 global arena_destroy
-global json_new
 global json_new_null
-global json_new_bool
-global json_new_int
 global json_new_raw
 global json_new_str
 global json_new_str_n
 global json_new_arr
 global json_new_obj
 global json_arr_append
-global json_obj_find_kv
 global json_obj_get
 global json_obj_get_str
 global json_obj_get_int
@@ -48,8 +44,6 @@ s_null: db "null", 0
 s_true: db "true", 0
 s_false: db "false", 0
 s_empty_str: db 0
-s_colon_space: db ": ", 0
-s_comma: db ",", 0
 s_empty_obj: db "{}", 0
 s_empty_arr: db "[]", 0
 s_esc_u00: db "\u00", 0

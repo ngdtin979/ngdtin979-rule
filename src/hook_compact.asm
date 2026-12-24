@@ -3,7 +3,6 @@ default rel
 %include "src/abi.inc"
 extern read
 extern write
-extern malloc
 extern free
 extern memcpy
 extern getenv
@@ -44,9 +43,6 @@ extern json_obj_remove
 extern json_parse
 extern json_write
 global hook_compact_main
-global check_redline_command
-global check_behavior_command
-global detect_consecutive_tool_spin
 section .rodata
 s_empty_json: db "{}", 0
 s_allow_json: db "{", 34, "decision", 34, ":", 34, "allow", 34, "}", 0
@@ -205,7 +201,6 @@ dq s_rm_01, s_rm_02, s_rm_03, s_rm_04, s_rm_05, s_rm_06, s_rm_07, s_rm_08
 dq s_rm_09, s_rm_10, s_rm_11, s_rm_12, s_rm_13, s_rm_14, s_rm_15, s_rm_16
 dq s_rm_17, s_rm_18, s_rm_19, s_rm_20, s_rm_21, s_rm_22, s_rm_23, s_rm_24
 dq s_rm_25, s_rm_26, s_rm_27, 0
-s_v_wcmd: db "cmd", 0
 s_v_ps: db "powershell", 0
 s_v_pwsh: db "pwsh", 0
 s_v_rd: db "rd", 0
@@ -856,7 +851,7 @@ jnz .ret_reason
 jmp .next_seg
 .chk_wcmd_wrap:
 mov rdi, rbp
-lea rsi, [rel s_v_wcmd]
+lea rsi, [rel s_v_cmd]
 call strcmp wrt ..plt
 test eax, eax
 jne .chk_ps_wrap

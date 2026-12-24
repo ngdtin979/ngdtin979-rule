@@ -22,12 +22,9 @@ extern htons
 extern inet_pton
 extern sb_init
 extern sb_free
-extern sb_reset
-extern sb_append
 extern sb_append_cstr
 extern sb_append_char
 extern cstr_dup
-extern cstr_ndup
 extern cstr_eq
 extern cstr_ieq
 extern cstr_starts_with
@@ -53,8 +50,6 @@ extern json_new_obj
 extern json_new_arr
 extern json_new_str
 extern json_new_str_n
-extern json_new_int
-extern json_new_bool
 extern json_arr_append
 extern json_obj_get
 extern json_obj_get_str
@@ -67,33 +62,24 @@ extern json_obj_remove
 extern json_deep_clone
 extern json_parse
 extern json_write
-global get_config_root
 global get_base_agy_settings_path
 global get_provider_paths
-global validate_provider_id
 global normalize_upstream_root
-global load_env_file
 global normalize_manifest
 global load_all_providers
 global find_provider_manifest
 global get_default_provider_id
 global set_default_provider_id
 global ordered_provider_ids
-global is_local_port_free
-global allocate_proxy_port
 global parse_config_list
 global resolve_provider_env
-global write_provider_env_values
 global resolve_config_key_name
-global validate_config_entry
 global update_provider_config
 global resolve_provider_config_view
 global save_provider_key
 global clear_provider_key
 global add_custom_provider
 global remove_custom_provider
-global is_sync_config_key
-global is_proxy_config_key
 section .rodata
 s_env_prov_home: db "AGY_PROVIDERS_HOME", 0
 s_env_def_prov: db "AGY_DEFAULT_PROVIDER", 0
@@ -105,7 +91,6 @@ s_base_settings_rel: db ".gemini/antigravity-cli/settings.json", 0
 s_google: db "google", 0
 s_google_desc: db "Google Account (native)", 0
 s_native: db "native", 0
-s_oauth: db "oauth", 0
 s_vilao: db "vilao", 0
 s_vilao_desc: db "Vilao AI Gateway", 0
 s_vilao_up: db "https://api.vilao.ai", 0
@@ -139,8 +124,6 @@ s_def_prov_key: db "default_provider", 0
 s_http_pfx: db "http://", 0
 s_https_pfx: db "https://", 0
 s_fmt_manifest_fn: db "%s/%s.json", 0
-s_fmt_env_kv_sq: db "%s='%s'", 10, 0
-s_fmt_env_kv_dq: db "%s=", 34, "%s", 34, 10, 0
 s_fmt_agy_kvar: db "AGY_%s_API_KEY", 0
 s_fmt_agy_bvar: db "AGY_%s_UPSTREAM_BASE", 0
 s_fmt_unk_prov: db "Unknown provider: %s", 0
@@ -166,7 +149,6 @@ s_k_ebvar: db "env_base_var", 0
 s_k_docs: db "docs_url", 0
 s_k_ehdrs: db "extra_headers", 0
 s_k_static: db "static_models", 0
-s_k_authtype: db "auth_type", 0
 ; env lookup keys
 k_AGY_PROVIDER_API_KEY: db "AGY_PROVIDER_API_KEY", 0
 k_VILAO_API_KEY: db "VILAO_API_KEY", 0

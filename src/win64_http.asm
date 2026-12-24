@@ -21,7 +21,6 @@ extern __imp_free
 extern __imp_memset
 extern snprintf
 extern sb_append
-extern parse_i64_strict
 global http_global_init
 global http_request_sync
 global http_stream_post
@@ -39,7 +38,6 @@ g_wh_session: resq 1
 section .rodata
 align 2
 w_user_agent: dw 'a','g','y','-','p','r','o','x','y','/','2','.','0',0
-w_crlf: dw 13, 10, 0
 section .rodata
 s_fmt_http_hdr: db "HTTP/1.1 %ld OK", 13, 10, 0
 s_fmt_ct_hdr: db "Content-Type: %s", 13, 10, 0

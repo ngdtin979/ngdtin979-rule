@@ -1,19 +1,15 @@
 bits 64
 default rel
 %include "src/abi.inc"
-extern malloc
 extern free
 extern getenv
-extern memcpy
 extern memcmp
-extern memset
 extern strlen
 extern strcmp
 extern snprintf
 extern sb_init
 extern sb_free
 extern sb_reset
-extern sb_append
 extern sb_append_cstr
 extern sb_append_char
 extern sb_append_i64
@@ -25,16 +21,10 @@ extern cstr_istarts_with
 extern cstr_contains_ci
 extern cstr_trim_inplace
 extern cstr_lower_inplace
-extern parse_i64_strict
 extern sha256_hex
-extern arena_init
 extern arena_strdup
 extern arena_strdup_n
 extern json_new_null
-extern json_new_bool
-extern json_new_int
-extern json_new_str
-extern json_new_str_n
 extern json_new_arr
 extern json_new_obj
 extern json_arr_append
@@ -51,14 +41,9 @@ extern json_parse
 extern json_write
 extern infer_family
 global sanitize_error_text
-global sanitize_json_schema
-global sanitize_openai_schema
 global sanitize_cross_model_payload
 global normalize_gemini_payload
-global map_thinking_to_reasoning_effort
-global compute_prompt_cache_key
 global strip_openai_cache_control
-global strip_openai_reasoning_content
 global next_lower_reasoning_effort
 global map_openai_finish_reason
 global convert_openai_usage_to_gemini
@@ -236,9 +221,6 @@ s_NONE: db "NONE", 0
 s_AUTO: db "AUTO", 0
 s_empty_obj: db "{}", 0
 s_fmt_call_id: db "call_auto_%ld", 0
-s_fmt_data_url: db "data:%s;base64,%s", 0
-s_fmt_bin_att: db "[Attached binary data: %s, base64_length=%zu]", 0
-s_fmt_file_ref: db "[File reference (%s): %s]", 0
 s_fmt_cache_key: db "agy-%.28s", 0
 s_unk_param: db "unknown parameter", 0
 s_unrec: db "unrecognized", 0
@@ -1655,54 +1637,6 @@ pop rbx
 ret
 .safety:
 lea rax, [rel s_SAFETY]
-pop rbx
-ret
-; jval_t *strip_openai_reasoning_content(arena_t *a, const jval_t *payload, int *out_changed)
-strip_openai_reasoning_content:
-push rbx
-push rbp
-push r12
-push r13
-sub rsp, 24
-mov [rsp], rdi
-mov r12, rdx
-mov qword [rsp+16], 0
-call json_deep_clone
-mov [rsp+8], rax
-mov rdi, rax
-lea rsi, [rel s_k_messages]
-call json_obj_get
-test rax, rax
-jz .sr_done
-cmp qword [rax+JVAL_TYPE], J_ARR
-jne .sr_done
-mov r13, [rax+JVAL_VAL]
-.sr_loop:
-test r13, r13
-jz .sr_done
-mov rbx, [r13+JELEM_VAL]
-cmp qword [rbx+JVAL_TYPE], J_OBJ
-jne .sr_next
-mov rdi, rbx
-lea rsi, [rel s_k_reasoning_content]
-call json_obj_remove
-test eax, eax
-jz .sr_next
-mov qword [rsp+16], 1
-.sr_next:
-mov r13, [r13+JELEM_NEXT]
-jmp .sr_loop
-.sr_done:
-test r12, r12
-jz .sr_ret
-mov eax, [rsp+16]
-mov [r12], eax
-.sr_ret:
-mov rax, [rsp+8]
-add rsp, 24
-pop r13
-pop r12
-pop rbp
 pop rbx
 ret
 ; jval_t *convert_openai_usage_to_gemini(arena_t *a, const jval_t *usage)
@@ -3840,7 +3774,6 @@ mov rsi, r14
 lea rdx, [rel s_k_name]
 lea rcx, [rel s_k_structOut]
 call json_obj_set_str
-.rf_clean_schema:
 mov rdi, [rsp]
 mov rsi, r14
 lea rdx, [rel s_k_schema]

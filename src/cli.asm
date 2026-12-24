@@ -1,28 +1,18 @@
 bits 64
 default rel
 %include "src/abi.inc"
-extern malloc
-extern calloc
-extern realloc
 extern free
 extern memcpy
-extern memmove
-extern memset
 extern memmem
 extern strlen
 extern strcmp
-extern strncmp
 extern strchr
-extern strrchr
-extern strstr
 extern snprintf
 extern dprintf
 extern open
 extern read
 extern write
 extern close
-extern access
-extern stat
 extern unlink
 extern chmod
 extern realpath
@@ -56,16 +46,11 @@ extern _exit
 %endif
 extern sb_init
 extern sb_free
-extern sb_reset
 extern sb_append
-extern sb_append_cstr
 extern sb_append_char
-extern sb_append_i64
 extern cstr_dup
-extern cstr_eq
 extern cstr_ieq
 extern cstr_starts_with
-extern cstr_contains_ci
 extern cstr_trim_inplace
 extern cstr_lower_inplace
 extern parse_i64_strict
@@ -86,7 +71,6 @@ extern arena_destroy
 extern json_new_obj
 extern json_new_arr
 extern json_new_str
-extern json_new_bool
 extern json_arr_append
 extern json_obj_get
 extern json_obj_get_str
@@ -97,7 +81,6 @@ extern json_obj_set_bool
 extern json_parse
 extern json_write
 extern http_request_sync
-extern get_config_root
 extern get_base_agy_settings_path
 extern get_provider_paths
 extern load_all_providers
@@ -116,9 +99,7 @@ extern remove_custom_provider
 extern count_configured_models
 extern sync_provider_models
 global cli_main
-global ensure_runtime_skip_permissions
 global auto_tune_agy_settings_if_present
-global tune_agy_settings_at_path
 %define RT_STATE_DIR 0
 %define RT_PID_FILE 8
 %define RT_LOG_FILE 16
@@ -184,9 +165,7 @@ s_fmt_http_stats: db "http://%s:%ld/stats", 0
 s_fmt_http_url: db "http://%s:%ld", 0
 s_get_m: db "GET", 0
 s_pid_suffix: db ".pid", 0
-s_fmt_pid_fn: db "%d.pid", 0
 s_fmt_pid_line: db "%d", 10, 0
-s_fmt_ld_nl: db "%ld", 10, 0
 s_1_nl: db "1", 10, 0
 s_sub_proxy_int: db "__proxy", 0
 s_flag_provider: db "--provider", 0
@@ -328,7 +307,6 @@ s_suf_med: db "-medium", 0
 s_suf_high: db "-high", 0
 s_suf_xhigh: db "-xhigh", 0
 s_fmt_gem_model: db "gemini-api://%s", 0
-s_fmt_kv_str: db "%s=%s", 0
 ; subcommand & flag strings
 sc_help: db "help", 0
 sc_version: db "version", 0
@@ -1049,11 +1027,11 @@ push r12
 push r13
 push r14
 push r15
-ALLOC_STACK 8232
-; P=6(48)+F=8232+8=8288 -> aligned!
-; [0..4095]=cand_buf, [4096..8191]=seen_buf(unused scratch), [8192]=arena, [8200]=path_dup
-mov [rsp+8192], rdi
-mov qword [rsp+8200], 0
+ALLOC_STACK 4136
+; P=6(48)+F=4136+8=4192 -> aligned!
+; [0..4095]=cand_buf, [4096]=arena, [4104]=path_dup
+mov [rsp+4096], rdi
+mov qword [rsp+4104], 0
 ; 1) AGY_NATIVE_BIN
 lea rdi, [rel s_agy_native_env]
 call getenv wrt ..plt
@@ -1061,7 +1039,7 @@ test rax, rax
 jz .chk_local
 cmp byte [rax], 0
 je .chk_local
-mov rdi, [rsp+8192]
+mov rdi, [rsp+4096]
 mov rsi, rax
 call arena_strdup
 mov r12, rax
@@ -1082,7 +1060,7 @@ jmp .done
 .chk_local:
 ; 2) ~/.local/share/agy-providers/native/agy
 call cli_get_home
-mov rdi, [rsp+8192]
+mov rdi, [rsp+4096]
 mov rsi, rax
 lea rdx, [rel s_fmt_native_sub1]
 call arena_path_join
@@ -1120,7 +1098,7 @@ lea rdi, [rsp]
 call is_wrapper_file
 test eax, eax
 jnz .win_scan_path
-mov rdi, [rsp+8192]
+mov rdi, [rsp+4096]
 lea rsi, [rsp]
 call arena_strdup
 jmp .done
@@ -1135,7 +1113,7 @@ cmp byte [rax], 0
 je .chk_std
 mov rdi, rax
 call cstr_dup
-mov [rsp+8200], rax
+mov [rsp+4104], rax
 mov r13, rax
 .path_loop:
 test r13, r13
@@ -1169,11 +1147,11 @@ lea rdi, [rsp]
 call is_wrapper_file
 test eax, eax
 jnz .next_seg
-mov rdi, [rsp+8192]
+mov rdi, [rsp+4096]
 lea rsi, [rsp]
 call arena_strdup
 mov rbx, rax
-mov rdi, [rsp+8200]
+mov rdi, [rsp+4104]
 call free wrt ..plt
 mov rax, rbx
 jmp .done
@@ -1181,7 +1159,7 @@ jmp .done
 mov r13, r14
 jmp .path_loop
 .free_path:
-mov rdi, [rsp+8200]
+mov rdi, [rsp+4104]
 call free wrt ..plt
 .chk_std:
 %ifndef WIN64
@@ -1221,7 +1199,7 @@ jmp .done
 .fail:
 xor eax, eax
 .done:
-add rsp, 8232
+add rsp, 4136
 pop r15
 pop r14
 pop r13

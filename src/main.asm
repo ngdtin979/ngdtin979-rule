@@ -30,7 +30,6 @@ s_hook_name: db "auto_compact_guard", 0
 %ifdef WIN64
 s_hook_name_exe: db "auto_compact_guard.exe", 0
 %endif
-s_hook_flag1: db "--hook-compact", 0
 s_hook_flag2: db "__hook-compact", 0
 s_proxy_flag: db "__proxy", 0
 section .text
@@ -131,11 +130,6 @@ mov rbx, [r13+8]
 test rbx, rbx
 jz .run_cli
 mov rdi, rbx
-lea rsi, [rel s_hook_flag1]
-call strcmp wrt ..plt
-test eax, eax
-je .run_hook
-mov rdi, rbx
 lea rsi, [rel s_hook_flag2]
 call strcmp wrt ..plt
 test eax, eax
@@ -147,9 +141,6 @@ test eax, eax
 je .run_proxy
 .run_cli:
 call http_global_init
-test eax, eax
-jnz .cli_go
-.cli_go:
 mov edi, r12d
 mov rsi, r13
 mov rdx, r14

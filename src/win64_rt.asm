@@ -6,11 +6,9 @@ extern __imp_GetCommandLineW
 extern __imp_CommandLineToArgvW
 extern __imp_LocalFree
 extern __imp_WideCharToMultiByte
-extern __imp_MultiByteToWideChar
 extern __imp_GetEnvironmentStringsW
 extern __imp_FreeEnvironmentStringsW
 extern __imp_GetModuleFileNameA
-extern __imp_GetLastError
 extern __imp_GetFileAttributesA
 extern __imp_GetFileAttributesExA
 extern __imp_CreateDirectoryA
@@ -36,16 +34,13 @@ extern __imp_GetTickCount64
 extern __imp_GetSystemTimeAsFileTime
 extern __imp_GetCurrentProcessId
 extern __imp_GetStdHandle
-extern __imp_GetFileType
 extern __imp_GetConsoleMode
 extern __imp_SetConsoleMode
 extern __imp_WSAStartup
 extern __imp_WSAGetLastError
 extern __imp_socket
 extern __imp_setsockopt
-extern __imp_getsockopt
 extern __imp_bind
-extern __imp_getsockname
 extern __imp_listen
 extern __imp_accept
 extern __imp_recv
@@ -53,7 +48,6 @@ extern __imp_send
 extern __imp_shutdown
 extern __imp_closesocket
 extern __imp_htons
-extern __imp_ntohs
 extern __imp_inet_pton
 extern __imp_malloc
 extern __imp_calloc
@@ -65,13 +59,10 @@ extern __imp_memset
 extern __imp_memcmp
 extern __imp_strlen
 extern __imp_strcmp
-extern __imp_strncmp
 extern __imp_strchr
 extern __imp_strrchr
-extern __imp_strstr
 extern __imp_getenv
 extern __imp_strftime
-extern __imp_signal
 extern __imp__open
 extern __imp__read
 extern __imp__write
@@ -92,7 +83,6 @@ global win64_spawn_proxy
 global win64_exec_child
 global win64_set_echo
 global malloc
-global calloc
 global realloc
 global free
 global memcpy
@@ -102,10 +92,8 @@ global memcmp
 global memmem
 global strlen
 global strcmp
-global strncmp
 global strchr
 global strrchr
-global strstr
 global getenv
 global snprintf
 global dprintf
@@ -133,7 +121,6 @@ global usleep
 global getpid
 global isatty
 global signal
-global _exit
 global __errno_location
 global pthread_mutex_init
 global pthread_mutex_lock
@@ -146,7 +133,6 @@ global pthread_create
 global socket
 global setsockopt
 global bind
-global getsockname
 global listen
 global accept
 global recv
@@ -154,19 +140,14 @@ global send
 global shutdown
 global closesocket_fd
 global htons
-global ntohs
 global inet_pton
 section .bss
 g_wsa_data: resb 512
 g_win_argc: resd 1
 g_win_argv: resq 1
 g_win_envp: resq 1
-g_old_console_mode: resd 1
-g_has_console_mode: resd 1
 section .rodata
 s_nul_dev: db "NUL", 0
-s_wildcard_sfx: db "/*", 0
-s_dot_self: db ".", 0
 section .text
 ; void win64_exit_process(int code)
 win64_exit_process:
@@ -355,13 +336,6 @@ mov rcx, rdi
 call [rel __imp_malloc]
 add rsp, 40
 ret
-calloc:
-sub rsp, 40
-mov rcx, rdi
-mov rdx, rsi
-call [rel __imp_calloc]
-add rsp, 40
-ret
 realloc:
 sub rsp, 40
 mov rcx, rdi
@@ -467,14 +441,6 @@ mov rdx, rsi
 call [rel __imp_strcmp]
 add rsp, 40
 ret
-strncmp:
-sub rsp, 40
-mov rcx, rdi
-mov r8, rdx
-mov rdx, rsi
-call [rel __imp_strncmp]
-add rsp, 40
-ret
 strchr:
 sub rsp, 40
 mov rcx, rdi
@@ -487,13 +453,6 @@ sub rsp, 40
 mov rcx, rdi
 mov edx, esi
 call [rel __imp_strrchr]
-add rsp, 40
-ret
-strstr:
-sub rsp, 40
-mov rcx, rdi
-mov rdx, rsi
-call [rel __imp_strstr]
 add rsp, 40
 ret
 ; const char *getenv(const char *name) -> scan UTF-8 g_win_envp first (case-insensitive on Windows), fallback __imp_getenv
@@ -1283,11 +1242,6 @@ ret
 signal:
 xor eax, eax
 ret
-_exit:
-sub rsp, 40
-mov ecx, edi
-call [rel __imp_ExitProcess]
-hlt
 __errno_location:
 sub rsp, 40
 call [rel __imp__errno]
@@ -1460,14 +1414,6 @@ mov rdx, rsi
 call [rel __imp_bind]
 add rsp, 40
 ret
-getsockname:
-sub rsp, 40
-mov rcx, rdi
-mov r8, rdx
-mov rdx, rsi
-call [rel __imp_getsockname]
-add rsp, 40
-ret
 listen:
 sub rsp, 40
 mov rcx, rdi
@@ -1542,12 +1488,6 @@ htons:
 sub rsp, 40
 mov ecx, edi
 call [rel __imp_htons]
-add rsp, 40
-ret
-ntohs:
-sub rsp, 40
-mov ecx, edi
-call [rel __imp_ntohs]
 add rsp, 40
 ret
 inet_pton:

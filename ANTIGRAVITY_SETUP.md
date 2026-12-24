@@ -9,7 +9,7 @@ Tài liệu này hướng dẫn tối ưu môi trường **Antigravity (`agy` CL
 ## 1. Cấu trúc Root Rules Toàn cục (`~/.gemini/`)
 
 Antigravity tự động nạp Root Rules từ hệ thống tệp theo giới hạn chặt (`24.000` byte mỗi tệp, tổng ngân sách quy tắc nền `20.000` token):
-- **`~/.gemini/AGENTS.md`** (`always_on`, không cần YAML frontmatter): chép từ `~/.config/ngdtin979-rule/AGENTS.md`, giữ kích thước `<= 23.500` byte để Antigravity luôn nạp đủ 100% không bị cắt đuôi.
+- **`~/.gemini/AGENTS.md`** (`always_on`, không cần YAML frontmatter): chép từ `~/.config/ngdtin979-rule/AGENTS.md`, giữ kích thước `<= 24.000` byte để Antigravity luôn nạp đủ 100% không bị cắt đuôi.
 - **`~/.gemini/config/rules/*.md`** (`model_decision`): chỉ chép các tệp hướng dẫn Antigravity đang dùng có YAML frontmatter hợp lệ (`trigger: model_decision` và `description`), gồm `ANTIGRAVITY_SETUP.md`, `AGY_PROVIDERS.md`, `MEMORY_TEMPLATE.md`. Antigravity chỉ chèn mục lục mô tả vào prompt nền và đọc toàn văn khi tác vụ cần tới, giữ sạch ngân sách ngữ cảnh. Tuyệt đối không đặt tệp thiếu frontmatter `trigger` vào `~/.gemini/config/rules/` vì Antigravity sẽ âm thầm bỏ qua.
 - **Không cần cấu hình rule thủ công cho từng dự án:** Root Rules tại `~/.gemini/` áp dụng trực tiếp cho mọi workspace.
 - **`~/.gemini/config/skills/agy-provider/SKILL.md`**: global skill `/agy-provider` quản lý nhiều nhà cung cấp (`vilao` và cổng mới), lưu key an toàn, sync `/v1/models` và kiểm chứng qua `agy provider`.
@@ -29,11 +29,7 @@ Khi cập nhật `~/.gemini/antigravity-cli/settings.json`, **luôn hợp nhất
   "toolPermission": "always-proceed",
   "allowNonWorkspaceAccess": true,
   "artifactReviewPolicy": "always-proceed",
-  "usageIndicators": ["context"],
-  "orchestrator": {
-    "planner": "Gemini 4 Neon (XHigh)",
-    "executor": "Gemini 4 Hydrogen (XHigh)"
-  }
+  "usageIndicators": ["context"]
 }
 ```
 

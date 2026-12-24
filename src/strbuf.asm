@@ -6,7 +6,6 @@ extern realloc
 extern free
 extern memcpy
 extern memmove
-extern memset
 extern strlen
 extern strcmp
 extern getenv
@@ -30,17 +29,14 @@ extern access
 extern __errno_location
 extern clock_gettime
 extern usleep
-extern dprintf
 extern snprintf
 global sb_init
 global sb_free
 global sb_reset
-global sb_reserve
 global sb_append
 global sb_append_cstr
 global sb_append_char
 global sb_append_i64
-global sb_append_u64_hex
 global cstr_dup
 global cstr_ndup
 global cstr_eq
@@ -61,7 +57,6 @@ global mkdir_p
 global file_stat
 global is_regular_file
 global is_directory
-global is_real_directory
 global is_executable_file
 global read_file_all
 global read_file_tail
@@ -75,7 +70,6 @@ global closesocket_fd
 section .rodata
 fallback_home: db "/tmp", 0
 fmt_tmp_path: db "%s.tmp.%d.%lx", 0
-fmt_i64: db "%ld", 0
 section .bss
 align 8
 g_tmp_seq: resq 1
@@ -294,34 +288,6 @@ jz .app
 dec r8
 mov byte [r8], '-'
 .app:
-mov rdi, rbx
-mov rsi, r8
-call sb_append_cstr
-add rsp, 32
-pop rbx
-ret
-; int sb_append_u64_hex(strbuf *sb, uint64_t val)
-sb_append_u64_hex:
-push rbx
-sub rsp, 32
-mov rbx, rdi
-mov rax, rsi
-lea r8, [rsp+31]
-mov byte [r8], 0
-.loop:
-mov rdx, rax
-and edx, 0x0f
-cmp dl, 10
-jl .dec
-add dl, ('a' - 10)
-jmp .store
-.dec:
-add dl, '0'
-.store:
-dec r8
-mov [r8], dl
-shr rax, 4
-jnz .loop
 mov rdi, rbx
 mov rsi, r8
 call sb_append_cstr

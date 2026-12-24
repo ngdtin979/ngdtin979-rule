@@ -1,0 +1,103 @@
+name: build-and-verify
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-x86_64:
+    name: Linux x86_64 (Pure NASM ELF64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install NASM, binutils, and libcurl dev toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm binutils make libc6-dev libcurl4-openssl-dev curl
+      - name: Verify pure ASM layout, zero CR bytes, zero blank lines, and size limits
+        run: |
+          failures=0
+          py_win=$(find . -maxdepth 3 \( -name "*.py" -o -name "*.ps1" -o -name "*.cmd" -o -name "__pycache__" \) -not -path "*/.git/*" | wc -l)
+          if [ "${py_win}" -ne 0 ]; then
+            echo "FAIL found Python/Windows leftovers (${py_win})"
+            failures=1
+          fi
+          for code_file in Makefile src/*.inc src/*.asm; do
+            cr_count=$(tr -cd '\r' < "${code_file}" | wc -c)
+            blank_count=$(grep -c '^[[:space:]]*$' "${code_file}" || true)
+            if [ "${cr_count}" -ne 0 ] || [ "${blank_count}" -ne 0 ]; then
+              echo "FAIL ${code_file} CR=${cr_count} BLANK=${blank_count}"
+              failures=1
+            fi
+          done
+          agents_bytes=$(wc -c < AGENTS.md)
+          memory_bytes=$(wc -c < MEMORY.md)
+          if [ "${agents_bytes}" -gt 24000 ] || [ "${memory_bytes}" -gt 6000 ]; then
+            echo "FAIL doc byte limit exceeded"
+            failures=1
+          fi
+          if [ "${failures}" -ne 0 ]; then
+            exit 1
+          fi
+      - name: Build pure NASM ELF64 and cross-assemble Win64 objects
+        run: |
+          make clean && make strip && make win64-obj
+      - name: Smoke-test Linux ELF64 CLI and hook guards
+        run: |
+          ./bin/agy provider version | grep -F "AGY_WRAPPER_VERSION: 3.6.0"
+          ./bin/agy provider help | grep -F "Usage: agy"
+          ./bin/agy provider list | grep -F "google"
+          printf '{"hook_event_name":"PreToolUse","tool_name":"run_command","tool_input":{"command":"sed -i s/a/b/ f"}}' | ./bin/agy __hook-compact | grep -F '"deny"'
+          printf '{"hook_event_name":"PreToolUse","tool_name":"run_command","tool_input":{"command":"echo ok"}}' | ./bin/agy __hook-compact | grep -Fx '{}'
+      - name: Upload Linux x86_64 ELF binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agy-linux-x86_64
+          path: bin/agy
+          if-no-files-found: error
+  windows-x86_64:
+    name: Windows x86_64 (Pure NASM PE64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Enforce LF line endings prior to checkout
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up MSYS2 UCRT64 NASM and binutils toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-crt-git
+            make
+      - name: Build pure NASM PE64 binary
+        run: |
+          make clean && make strip-win64
+      - name: Smoke-test Windows PE64 CLI and hook guards
+        run: |
+          ./bin/agy.exe provider version | tr -d '\r' | grep -F "AGY_WRAPPER_VERSION: 3.6.0"
+          ./bin/agy.exe provider help | tr -d '\r' | grep -F "Usage: agy"
+          ./bin/agy.exe provider list | tr -d '\r' | grep -F "google"
+          printf '{"hook_event_name":"PreToolUse","tool_name":"run_command","tool_input":{"command":"sed -i s/a/b/ f"}}' | ./bin/agy.exe __hook-compact | tr -d '\r' | grep -F '"deny"'
+          printf '{"hook_event_name":"PreToolUse","tool_name":"run_command","tool_input":{"command":"echo ok"}}' | ./bin/agy.exe __hook-compact | tr -d '\r' | grep -Fx '{}'
+      - name: Upload Windows x86_64 PE64 executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agy-windows-x86_64
+          path: bin/agy.exe
+          if-no-files-found: error

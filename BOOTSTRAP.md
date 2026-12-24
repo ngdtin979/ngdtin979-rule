@@ -6,7 +6,7 @@
 
 ## Bước 0: Kiểm tra trước (Preflight) — Bắt buộc, chạy trước mọi thao tác
 
-Xác minh các tệp nguồn thuần ASM, tài liệu, skill và test đều tồn tại (zero Python, zero script `.cmd` hoặc `.ps1`):
+Xác minh các tệp nguồn thuần ASM, tài liệu và skill đều tồn tại (zero Python, zero script `.cmd` hoặc `.ps1`):
 
 ```bash
 RULE_REPO="${HOME}/.config/ngdtin979-rule"
@@ -144,7 +144,7 @@ Luôn bảo toàn binary `agy` gốc trước khi cài binary multi-call ASM và
    make -C ~/.config/ngdtin979-rule install
    ```
    (`make install` chép `bin/agy` -> `~/.local/bin/agy` mode `755` và tạo symlink multi-call `~/.gemini/config/hooks/auto_compact_guard` -> `~/.local/bin/agy`.)
-2. **Trên Windows `x86_64`** (biên dịch trong MSYS2 UCRT64 shell bằng `make strip-win64`, hoặc tải artifact `agy-windows-x86_64` từ GitHub Actions workflow):
+2. **Trên Windows `x86_64`** (biên dịch trong MSYS2 UCRT64 shell bằng `make strip-win64`, hoặc tải binary `agy.exe` từ GitHub Releases `releases/latest/download/agy.exe`):
    - Biên dịch PE64 standalone binary (khi ở MSYS2 UCRT64 với `nasm`, `binutils`, `crt-git`, `make`):
      ```bash
      make -C "${USERPROFILE}/.config/ngdtin979-rule" strip-win64

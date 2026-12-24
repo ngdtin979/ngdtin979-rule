@@ -2,7 +2,6 @@ bits 64
 default rel
 %include "src/abi.inc"
 extern malloc
-extern realloc
 extern free
 extern memcpy
 extern memmove
@@ -46,8 +45,6 @@ extern sb_reset
 extern sb_append
 extern sb_append_cstr
 extern sb_append_char
-extern sb_append_i64
-extern sb_append_u64_hex
 extern cstr_dup
 extern cstr_ndup
 extern cstr_eq
@@ -66,14 +63,10 @@ extern read_file_all
 extern arena_init
 extern arena_alloc
 extern arena_strdup
-extern arena_strdup_n
 extern arena_destroy
 extern json_new_obj
 extern json_new_arr
 extern json_new_str
-extern json_new_str_n
-extern json_new_int
-extern json_new_bool
 extern json_new_raw
 extern json_arr_append
 extern json_obj_get
@@ -102,7 +95,6 @@ extern sanitize_error_text
 extern sanitize_cross_model_payload
 extern normalize_gemini_payload
 extern strip_openai_cache_control
-extern strip_openai_reasoning_content
 extern next_lower_reasoning_effort
 extern map_openai_finish_reason
 extern convert_openai_usage_to_gemini
@@ -121,7 +113,6 @@ s_localhost: db "localhost", 0
 s_googleapis_dom: db "generativelanguage.googleapis.com", 0
 s_chat_def: db "/v1/chat/completions", 0
 s_auth_def: db "Authorization", 0
-s_bearer_def: db "Bearer ", 0
 s_post_m: db "POST", 0
 s_v1beta_pfx: db "/v1beta/models/", 0
 s_v1beta_exact: db "/v1beta/models", 0
@@ -132,7 +123,6 @@ s_stream_gc: db ":streamGenerateContent", 0
 s_alt_sse: db "alt=sse", 0
 s_text_sse: db "text/event-stream", 0
 s_app_json: db "application/json", 0
-s_dot_dot: db "..", 0
 s_lite: db "lite", 0
 s_flash: db "flash", 0
 s_pro: db "pro", 0
@@ -165,12 +155,10 @@ s_done_tok: db "[DONE]", 0
 s_sse_pre: db "data: ", 0
 s_sse_post: db 10, 10, 0
 s_err_trunc: db "Upstream stream ended before completion: connection closed", 0
-s_err_trunc_fmt: db "Upstream stream ended before completion: %s", 0
 s_err_to_fmt: db "Upstream timeout after %lds", 0
 s_err_conn_fmt: db "Upstream connection error (curl %d)", 0
 s_err_not_found: db "Not found", 0
 s_err_bad_json: db "Invalid JSON request", 0
-s_err_bad_body: db "Invalid request body", 0
 s_err_no_key: db "API key is not configured", 0
 s_hdr_ct_json: db "Content-Type: application/json", 0
 s_hdr_acc_sse: db "Accept: text/event-stream", 0
@@ -289,10 +277,6 @@ k_STOP: db "STOP", 0
 s_fmt_uptime: db "%ld.%02ld", 0
 s_hdr_retry_after: db "Retry-After:", 0
 s_hdr_ct_pfx: db "Content-Type:", 0
-s_hdr_cl_pfx: db "Content-Length:", 0
-s_hdr_te_pfx: db "Transfer-Encoding:", 0
-s_hdr_xgoog_pfx: db "x-goog-api-key:", 0
-s_hdr_auth_pfx: db "Authorization:", 0
 s_bearer_ci: db "bearer ", 0
 s_chunked_kw: db "chunked", 0
 s_https_mod_pfx: db "/v1beta/models/http", 0

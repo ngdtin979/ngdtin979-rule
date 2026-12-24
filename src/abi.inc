@@ -9,13 +9,11 @@
 %define STDERR_FD 2
 %define O_RDONLY 0
 %define O_WRONLY 1
-%define O_RDWR 2
 %define O_CREAT 0x40
 %define O_TRUNC 0x200
 %define O_APPEND 0x400
 %define SEEK_SET 0
 %define SEEK_END 2
-%define F_OK 0
 %define X_OK 1
 %define STAT_SIZE 144
 %define STAT_OFF_MODE 24
@@ -26,7 +24,6 @@
 %define S_IFREG 0x8000
 %define DIRENT_OFF_DTYPE 18
 %define DIRENT_OFF_NAME 19
-%define DT_UNKNOWN 0
 %define DT_DIR 4
 %define DT_REG 8
 %define AF_INET 2
@@ -36,9 +33,7 @@
 %define IPPROTO_TCP 6
 %define TCP_NODELAY 1
 %define SHUT_RDWR 2
-%define POLLIN 1
 %define PTHREAD_MUTEX_SIZE 40
-%define PTHREAD_ATTR_SIZE 56
 %define PTHREAD_CREATE_DETACHED 1
 %define PTHREAD_STACK_SIZE 524288
 %define SIGINT 2
@@ -82,7 +77,6 @@
 %define CURLSHOPT_SHARE 1
 %define CURLSHOPT_LOCKFUNC 3
 %define CURLSHOPT_UNLOCKFUNC 4
-%define CURLSHOPT_USERDATA 5
 %define CURL_LOCK_DATA_DNS 3
 %define CURL_LOCK_DATA_SSL_SESSION 4
 %define CURL_LOCK_DATA_CONNECT 5
@@ -100,11 +94,10 @@
 %define PROXY_POOL_LIMIT 64
 %define MAX_400_STRIP_DEPTH 8
 %define SCHEMA_VERSION 12
-%define AGY_VERSION_STR "3.5.0"
+%define AGY_VERSION_STR "3.6.0"
 %define SB_DATA 0
 %define SB_LEN 8
 %define SB_CAP 16
-%define SB_STRUCT_SIZE 24
 %define ARENA_HEAD 0
 %define ARENA_CUR 8
 %define ARENA_POS 16
@@ -187,7 +180,6 @@
 %define PPATH_PID 48
 %define PPATH_LOG 56
 %define PPATH_AUTOSTART 64
-%define PPATH_SIZE 72
 %macro ALLOC_STACK 1
 %ifdef WIN64
 %assign _as_rem (%1)

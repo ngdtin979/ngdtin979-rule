@@ -31,8 +31,8 @@ Bộ quy tắc kỹ thuật toàn cục (Root Rules) và toolchain đa nhà cung
 
 - **Cài đặt tự động (không hỏi key):** Mở `agy` và dán `https://github.com/ngdtin979/ngdtin979-rule` (hoặc kèm `<sk-KEY-THAT-CUA-BAN>` để tự cấu hình luôn `vilao`).
 - **Build nhanh từ mã nguồn thuần ASM:**
-  - Linux `x86_64`: `make clean && make test && make strip && make install`
-  - Windows `x86_64` (MSYS2 UCRT64): `make clean && make test-win64 && make strip-win64` (hoặc tải artifact `agy-linux-x86_64` / `agy-windows-x86_64` từ GitHub Actions workflow `.github/workflows/build-and-verify` / `bootstrap-guards.yml`).
+  - Linux `x86_64`: `make clean && make strip && make install`
+  - Windows `x86_64` (MSYS2 UCRT64): `make clean && make strip-win64` (hoặc tải binary biên dịch sẵn từ GitHub Releases `releases/latest/download/agy` / `agy.exe`, hoặc artifact từ `.github/workflows/build.yml`).
 - **Khởi chạy trực tiếp `agy`:**
   - `agy` (interactive terminal): hiện menu chọn `[1] google (default)` / `[2] vilao` / nhà cung cấp tùy chọn.
   - `agy --provider vilao -p "Reply OK"` hoặc `AGY_PROVIDER=vilao agy`: chọn thẳng nhà cung cấp không cần menu.
@@ -61,5 +61,4 @@ Tài liệu & tạo API key Vilao AI: `https://vilao.ai/vi/docs/quickstart` (Bas
 | `MEMORY.md` | Tri thức hiện hành của dự án `ngdtin979-rule` |
 | `skills/` & `agents/` | Global Skills (`/agy-provider`, `/auto-compact`, `/team`) và Custom Subagents (`team-worker`, `team-critic`, `team-auditor`) |
 | `hooks/hooks.json` | Cấu hình Hook đa sự kiện (`SessionStart`, `PreInvocation`, `PreToolUse`) trỏ tới multi-call binary `auto_compact_guard` |
-| `tests/` | Bộ test thuần ASM + shell (`test_unit.asm`, `stub_upstream.asm`, `stub_native_agy.asm`, `pty_run.asm`, `test_bootstrap.sh`, `test_win64.sh`) |
-| `.github/workflows/bootstrap-guards.yml` | GitHub Actions matrix build + test + upload binary `agy-linux-x86_64` và `agy-windows-x86_64` |
+| `.github/workflows/build.yml` | GitHub Actions matrix build + smoke-test + upload binary `agy-linux-x86_64` và `agy-windows-x86_64` |
