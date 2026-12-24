@@ -343,11 +343,11 @@ HOOK_CMD='cd hooks && (agy __hook-compact || ./auto_compact_guard || auto_compac
 WS_DIR="${HOME}/ws-hook-test"
 WS_DIR_WIN="${WIN_HOME}/ws-hook-test"
 mkdir -p "${WS_DIR}"
-SESS_NO_MEM=$(cd "${HOME}/.gemini/config" && printf '{"hookEventName":"SessionStart","conversationId":"conv-test-1","cwd":"%s"}' "${WS_DIR_WIN}" | cmd.exe //c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
+SESS_NO_MEM=$(cd "${HOME}/.gemini/config" && printf '{"hookEventName":"SessionStart","conversationId":"conv-test-1","cwd":"%s"}' "${WS_DIR_WIN}" | cmd.exe /c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
 printf '# Project Memory\n- verified\n' > "${WS_DIR}/MEMORY.md"
-SESS_MEM=$(cd "${HOME}/.gemini/config" && printf '{"hookEventName":"SessionStart","conversationId":"conv-test-1","cwd":"%s"}' "${WS_DIR_WIN}" | cmd.exe //c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
-PTU_ALLOW=$(cd "${HOME}/.gemini/config" && printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"rm -rf build && grep \"rm -rf /\" README.md"}}}' | cmd.exe //c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
-PTU_DENY=$(cd "${HOME}/.gemini/config" && printf '{"hookEventName":"PreToolUse","toolCall":{"id":"t2","name":"run_command","args":{"CommandLine":"adb shell rm -rf /sdcard/*"}}}' | cmd.exe //c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
+SESS_MEM=$(cd "${HOME}/.gemini/config" && printf '{"hookEventName":"SessionStart","conversationId":"conv-test-1","cwd":"%s"}' "${WS_DIR_WIN}" | cmd.exe /c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
+PTU_ALLOW=$(cd "${HOME}/.gemini/config" && printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"rm -rf build && grep \"rm -rf /\" README.md"}}}' | cmd.exe /c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
+PTU_DENY=$(cd "${HOME}/.gemini/config" && printf '{"hookEventName":"PreToolUse","toolCall":{"id":"t2","name":"run_command","args":{"CommandLine":"adb shell rm -rf /sdcard/*"}}}' | cmd.exe /c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
 PTU_DENY2=$(printf '{"hookEventName":"PreToolUse","toolCall":{"id":"t3","name":"run_command","args":{"CommandLine":"rm -rf /"}}}' | AGY_HOOK_REDLINE_GUARD=1 "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
 PTU_BYPASS=$(printf '{"hookEventName":"PreToolUse","toolCall":{"id":"t4","name":"run_command","args":{"CommandLine":"rm -rf /"}}}' | AGY_HOOK_REDLINE_GUARD=0 "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
 if [ "${SESS_NO_MEM}" = "{}" ] && \
