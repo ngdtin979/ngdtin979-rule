@@ -217,12 +217,14 @@ Luôn bảo toàn binary `agy` gốc trước khi cài binary multi-call ASM và
   ```bash
   ~/.local/bin/agy provider list
   ~/.local/bin/agy provider key-status vilao
+  ~/.local/bin/agy provider version
   ~/.local/bin/agy provider help
   ls -la ~/.gemini/config/skills/agy-provider/SKILL.md ~/.gemini/config/skills/auto-compact/SKILL.md ~/.gemini/config/hooks.json ~/.gemini/config/hooks/auto_compact_guard
   ```
   ```powershell
   agy.exe provider list
   agy.exe provider key-status vilao
+  agy.exe provider version
   agy.exe provider help
   Get-Item (Join-Path $env:USERPROFILE ".gemini\config\skills\agy-provider\SKILL.md"), (Join-Path $env:USERPROFILE ".gemini\config\skills\auto-compact\SKILL.md"), (Join-Path $env:USERPROFILE ".gemini\config\hooks.json"), (Join-Path $env:USERPROFILE ".gemini\config\hooks\auto_compact_guard.exe")
   ```

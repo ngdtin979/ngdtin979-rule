@@ -150,6 +150,7 @@ s_agy_native_env: db "AGY_NATIVE_BIN", 0
 s_agy_prov_env: db "AGY_PROVIDER", 0
 s_env_gem_key_eq: db "GEMINI_API_KEY=", 0
 s_env_gem_base_eq: db "GOOGLE_GEMINI_BASE_URL=", 0
+s_env_act_set_eq: db "AGY_ACTIVE_SETTINGS=", 0
 s_proxy_managed: db "proxy-managed", 0
 s_google: db "google", 0
 s_vilao: db "vilao", 0
@@ -330,9 +331,9 @@ sc_test: db "test", 0
 sc_proxy_ns: db "proxy", 0
 s_flag_pver: db "--provider-version", 0
 %ifdef WIN64
-s_fmt_version: db "AGY_WRAPPER_VERSION: 3.2.0", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: windows-x86_64", 10, "NATIVE_BIN: %s", 10, 0
+s_fmt_version: db "AGY_WRAPPER_VERSION: 3.3.0", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: windows-x86_64", 10, "NATIVE_BIN: %s", 10, 0
 %else
-s_fmt_version: db "AGY_WRAPPER_VERSION: 3.2.0", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: linux-x86_64", 10, "NATIVE_BIN: %s", 10, 0
+s_fmt_version: db "AGY_WRAPPER_VERSION: 3.3.0", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: linux-x86_64", 10, "NATIVE_BIN: %s", 10, 0
 %endif
 s_fmt_doctor_ok: db "DOCTOR_STATUS: OK", 10, 0
 s_fmt_doctor_fail: db "DOCTOR_STATUS: FAIL", 10, 0
@@ -427,8 +428,12 @@ db "  sync [<id>]                  Sync /v1/models into provider settings.json",
 db "  config [<id>] [options]      Show or tune proxy/model settings (--set K=V, --unset K, --model M)", 10
 db "  models [<id>]                List available models for provider", 10
 db "  start|stop|restart [<id>]    Control provider background proxy", 10
+db "  proxy <cmd> [<id>]           Alias for start|stop|restart|status|stats|logs", 10
 db "  stats|logs [<id>]            Inspect provider proxy stats or logs", 10
-db "  help                         Show this help", 10, 0
+db "  doctor [<id>]                Check native binary, key, model count, and live /v1/models", 10
+db "  test [<id>]                  Run live :generateContent probe through provider proxy", 10
+db "  version | --provider-version Show wrapper version, schema, platform, and native binary", 10
+db "  help | --provider-help       Show this help", 10, 0
 align 8
 passthrough_subcmds:
 dq ps_acp, ps_agent, ps_agents, ps_agentview, ps_changelog, ps_conversations
@@ -2086,7 +2091,7 @@ ret
 section .rodata
 s_fmt_meq: db "--model=%s", 0
 section .text
-; char **build_child_env(arena_t *a, const char *gem_key, const char *base_url)
+; char **build_child_env(arena_t *a, const char *gem_key, const char *base_url, const char *active_settings)
 build_child_env:
 push rbx
 push rbp
@@ -2094,11 +2099,12 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 24
-; [0]=arena, [8]=gem_key, [16]=base_url
+sub rsp, 40
+; [0]=arena, [8]=gem_key, [16]=base_url, [24]=active_settings
 mov [rsp], rdi
 mov [rsp+8], rsi
 mov [rsp+16], rdx
+mov [rsp+24], rcx
 mov rbx, [rel g_envp]
 xor r12d, r12d
 test rbx, rbx
@@ -2109,7 +2115,7 @@ je .alloc_arr
 inc r12
 jmp .cnt_l
 .alloc_arr:
-lea rsi, [r12+4]
+lea rsi, [r12+5]
 shl rsi, 3
 mov rdi, [rsp]
 call arena_alloc
@@ -2129,6 +2135,11 @@ test eax, eax
 jnz .skip_e
 mov rdi, rbp
 lea rsi, [rel s_env_gem_base_eq]
+call cstr_starts_with
+test eax, eax
+jnz .skip_e
+mov rdi, rbp
+lea rsi, [rel s_env_act_set_eq]
 call cstr_starts_with
 test eax, eax
 jnz .skip_e
@@ -2161,7 +2172,7 @@ inc r15
 .chk_burl:
 mov r14, [rsp+16]
 test r14, r14
-jz .term
+jz .chk_act_set
 mov rdi, r14
 call strlen wrt ..plt
 lea rsi, [rax+40]
@@ -2179,10 +2190,33 @@ xor eax, eax
 call snprintf wrt ..plt
 mov [r13+r15*8], rbp
 inc r15
+.chk_act_set:
+mov r14, [rsp+24]
+test r14, r14
+jz .term
+cmp byte [r14], 0
+je .term
+mov rdi, r14
+call strlen wrt ..plt
+lea rsi, [rax+32]
+mov rdi, [rsp]
+call arena_alloc
+mov rbp, rax
+mov rdi, r14
+call strlen wrt ..plt
+lea rsi, [rax+32]
+mov rdi, rbp
+lea rdx, [rel s_fmt_cat2]
+lea rcx, [rel s_env_act_set_eq]
+mov r8, r14
+xor eax, eax
+call snprintf wrt ..plt
+mov [r13+r15*8], rbp
+inc r15
 .term:
 mov qword [r13+r15*8], 0
 mov rax, r13
-add rsp, 24
+add rsp, 40
 pop r15
 pop r14
 pop r13
@@ -2984,16 +3018,20 @@ inc ebx
 jmp .nat_cp
 .nat_exec:
 mov qword [r14+r15*8], 0
+mov rdi, [rsp+4432]
+xor esi, esi
+xor edx, edx
+xor ecx, ecx
+call build_child_env
+mov rdx, rax
 %ifdef WIN64
 mov rdi, [rsp+4472]
 mov rsi, r14
-mov rdx, [rel g_envp]
 call win64_exec_child
 jmp .done
 %else
 mov rdi, [rsp+4472]
 mov rsi, r14
-mov rdx, [rel g_envp]
 call execve wrt ..plt
 mov edi, STDERR_FD
 lea rsi, [rel s_err_fork_fail]
@@ -3053,6 +3091,7 @@ jnz .mod_proxy_env
 mov rdi, [rsp+4432]
 mov rsi, [rsp+72+RENV_API_KEY]
 mov rdx, [rsp+72+RENV_UPSTREAM]
+mov rcx, [rsp+PPATH_SETTINGS]
 call build_child_env
 mov [rsp+4480], rax
 jmp .mod_spawn
@@ -3070,6 +3109,7 @@ call snprintf wrt ..plt
 mov rdi, [rsp+4432]
 lea rsi, [rel s_proxy_managed]
 lea rdx, [rsp+336]
+mov rcx, [rsp+PPATH_SETTINGS]
 call build_child_env
 mov [rsp+4480], rax
 .mod_spawn:
@@ -3156,6 +3196,7 @@ jnz .proxy_launch
 mov rdi, [rsp+4432]
 mov rsi, [rsp+72+RENV_API_KEY]
 mov rdx, [rsp+72+RENV_UPSTREAM]
+mov rcx, [rsp+PPATH_SETTINGS]
 call build_child_env
 mov [rsp+4480], rax
 .spawn_no_lease:
@@ -3257,6 +3298,7 @@ call snprintf wrt ..plt
 mov rdi, [rsp+4432]
 lea rsi, [rel s_proxy_managed]
 lea rdx, [rsp+336+2048]
+mov rcx, [rsp+PPATH_SETTINGS]
 call build_child_env
 mov [rsp+4480], rax
 %ifdef WIN64

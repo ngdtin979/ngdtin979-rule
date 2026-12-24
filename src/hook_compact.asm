@@ -3,19 +3,26 @@ default rel
 %include "src/abi.inc"
 extern read
 extern write
+extern malloc
 extern free
+extern memcpy
 extern getenv
 extern snprintf
 extern strlen
+extern strcmp
 extern __errno_location
 extern sb_init
 extern sb_free
 extern sb_reset
 extern sb_append
 extern cstr_eq
+extern cstr_ieq
+extern cstr_starts_with
 extern cstr_trim_inplace
 extern parse_i64_clamped
 extern path_join
+extern file_stat
+extern is_regular_file
 extern read_file_all
 extern read_file_tail
 extern write_text_atomic
@@ -23,8 +30,6 @@ extern arena_init
 extern arena_destroy
 extern json_new_obj
 extern json_new_arr
-extern json_new_str
-extern json_new_int
 extern json_arr_append
 extern json_obj_get
 extern json_obj_get_str
@@ -36,17 +41,42 @@ extern json_obj_remove
 extern json_parse
 extern json_write
 global hook_compact_main
+global check_redline_command
 section .rodata
 s_empty_json: db "{}", 0
+s_allow_json: db "{", 34, "decision", 34, ":", 34, "allow", 34, "}", 0
 s_env_thresh: db "AGY_AUTO_COMPACT_THRESHOLD", 0
 s_env_cool: db "AGY_AUTO_COMPACT_STEP_COOLDOWN", 0
+s_env_act_set: db "AGY_ACTIVE_SETTINGS", 0
+s_env_redline: db "AGY_HOOK_REDLINE_GUARD", 0
+s_env_mem_prime: db "AGY_HOOK_MEMORY_PRIME", 0
+s_k_event: db "hookEventName", 0
+s_ev_pretool: db "PreToolUse", 0
+s_ev_sess: db "SessionStart", 0
+s_k_toolcall: db "toolCall", 0
+s_k_name: db "name", 0
+s_k_args: db "args", 0
+s_k_cmdline: db "CommandLine", 0
+s_tool_runcmd: db "run_command", 0
+s_k_cwd: db "cwd", 0
+s_k_ws: db "workspacePaths", 0
+s_k_decision: db "decision", 0
+s_k_reason: db "reason", 0
+s_deny: db "deny", 0
 s_k_inv: db "invocationNum", 0
 s_k_conv: db "conversationId", 0
 s_k_tr: db "transcriptPath", 0
 s_k_art: db "artifactDirectoryPath", 0
 s_k_step: db "initialNumSteps", 0
 s_k_type: db "type", 0
+s_k_model: db "model", 0
+s_k_cmc: db "customModelsConfig", 0
+s_k_cm: db "customModels", 0
+s_k_maxtok: db "maxTokens", 0
+s_pfx_gemapi: db "gemini-api://", 0
+s_auto: db "auto", 0
 s_planner: db "PLANNER_RESPONSE", 0
+s_checkpoint: db "CHECKPOINT", 0
 s_k_in_tok: db "input_tokens", 0
 s_k_cache_tok: db "cache_read_tokens", 0
 s_k_out_tok: db "output_tokens", 0
@@ -55,13 +85,905 @@ s_k_last_bkt: db "last_bucket", 0
 s_k_last_stp: db "last_step", 0
 s_scratch_sub: db "scratch", 0
 s_state_fn: db ".auto_compact_state.json", 0
+s_memory_fn: db "MEMORY.md", 0
 s_k_inject: db "injectSteps", 0
 s_k_sysmsg: db "systemMessage", 0
 s_k_term: db "terminationBehavior", 0
 s_empty_str: db 0
-s_fmt_reminder: db "[auto-compact] Context usage reached ~%ldk tokens (step %ld). Follow the auto-compact skill: update ./MEMORY.md in place before concluding this turn, compact idle threads if needed ('agy conversations compact --yes'), and recommend a tailored '/compact <focus>' command at the end of your reply.", 0
+s_0: db "0", 0
+s_off: db "off", 0
+s_false: db "false", 0
+s_fmt_mem_ok: db "[project-memory] Project memory detected at %s (%ld bytes). Read it first to load verified project architecture, commands, and invariants.", 0
+s_fmt_mem_over: db "[project-memory] Project memory at %s is %ld bytes (exceeds 6000-byte budget). Read and compact it in place before ending this turn.", 0
+s_fmt_rem_ceil_mem: db "[auto-compact] Context usage reached ~%ldk/%ldk tokens (step %ld). Update ./MEMORY.md in place before concluding this turn, compact idle threads if needed ('agy conversations compact --yes'), and recommend a tailored '/compact <focus>' command.", 0
+s_fmt_rem_ceil_nomem: db "[auto-compact] Context usage reached ~%ldk/%ldk tokens (step %ld). Follow the auto-compact skill: initialize or update ./MEMORY.md if applicable, compact idle threads ('agy conversations compact --yes'), and recommend a tailored '/compact <focus>' command.", 0
+s_fmt_rem_mem: db "[auto-compact] Context usage reached ~%ldk tokens (step %ld). Update ./MEMORY.md in place before concluding this turn, compact idle threads if needed ('agy conversations compact --yes'), and recommend a tailored '/compact <focus>' command.", 0
+s_fmt_rem_nomem: db "[auto-compact] Context usage reached ~%ldk tokens (step %ld). Follow the auto-compact skill: update ./MEMORY.md if applicable, compact idle threads ('agy conversations compact --yes'), and recommend a tailored '/compact <focus>' command.", 0
+s_rsn_rm: db "Blocked by T0 Red-Line guard: recursive rm targeting root, home, current dir, or Android /sdcard.", 0
+s_rsn_mkfs: db "Blocked by T0 Red-Line guard: mkfs targeting raw block device under /dev/.", 0
+s_rsn_dd: db "Blocked by T0 Red-Line guard: dd writing directly to a raw block device.", 0
+s_rsn_pm: db "Blocked by T0 Red-Line guard: destructive package operation on protected Android system/Shizuku package.", 0
+s_v_rm: db "rm", 0
+s_v_mkfs: db "mkfs", 0
+s_v_mkfs_dot: db "mkfs.", 0
+s_v_dd: db "dd", 0
+s_v_pm: db "pm", 0
+s_v_cmd: db "cmd", 0
+s_v_pkg: db "package", 0
+s_v_sudo: db "sudo", 0
+s_v_env: db "env", 0
+s_v_command: db "command", 0
+s_v_nohup: db "nohup", 0
+s_v_sh: db "sh", 0
+s_v_bash: db "bash", 0
+s_v_dash: db "dash", 0
+s_v_zsh: db "zsh", 0
+s_v_rish: db "rish", 0
+s_v_adb: db "adb", 0
+s_v_shell: db "shell", 0
+s_f_c: db "-c", 0
+s_f_lc: db "-lc", 0
+s_f_rec: db "--recursive", 0
+s_f_dd: db "--", 0
+s_pm_uninst: db "uninstall", 0
+s_pm_clear: db "clear", 0
+s_pm_dis: db "disable", 0
+s_pm_disu: db "disable-user", 0
+s_dev_pfx: db "/dev/", 0
+s_dd_sd: db "of=/dev/sd", 0
+s_dd_nvme: db "of=/dev/nvme", 0
+s_dd_vd: db "of=/dev/vd", 0
+s_dd_xvd: db "of=/dev/xvd", 0
+s_dd_mmc: db "of=/dev/mmcblk", 0
+s_dd_blk: db "of=/dev/block/", 0
+s_pkg_shizuku: db "moe.shizuku.privileged.api", 0
+s_pkg_sysui: db "com.android.systemui", 0
+s_pkg_settings: db "com.android.settings", 0
+s_rm_01: db "/", 0
+s_rm_02: db "/*", 0
+s_rm_03: db ".", 0
+s_rm_04: db "..", 0
+s_rm_05: db "*", 0
+s_rm_06: db ".*", 0
+s_rm_07: db "~", 0
+s_rm_08: db "~/", 0
+s_rm_09: db "~/*", 0
+s_rm_10: db "$HOME", 0
+s_rm_11: db "$HOME/", 0
+s_rm_12: db "$HOME/*", 0
+s_rm_13: db "${HOME}", 0
+s_rm_14: db "${HOME}/", 0
+s_rm_15: db "${HOME}/*", 0
+s_rm_16: db "/root", 0
+s_rm_17: db "/root/", 0
+s_rm_18: db "/root/*", 0
+s_rm_19: db "/home", 0
+s_rm_20: db "/home/", 0
+s_rm_21: db "/home/*", 0
+s_rm_22: db "/sdcard", 0
+s_rm_23: db "/sdcard/", 0
+s_rm_24: db "/sdcard/*", 0
+s_rm_25: db "/storage/emulated/0", 0
+s_rm_26: db "/storage/emulated/0/", 0
+s_rm_27: db "/storage/emulated/0/*", 0
+align 8
+rm_danger_targets:
+dq s_rm_01, s_rm_02, s_rm_03, s_rm_04, s_rm_05, s_rm_06, s_rm_07, s_rm_08
+dq s_rm_09, s_rm_10, s_rm_11, s_rm_12, s_rm_13, s_rm_14, s_rm_15, s_rm_16
+dq s_rm_17, s_rm_18, s_rm_19, s_rm_20, s_rm_21, s_rm_22, s_rm_23, s_rm_24
+dq s_rm_25, s_rm_26, s_rm_27, 0
 section .text
-; int64_t read_latest_context_tokens(const char *transcript_path)
+; static const char *token_basename(const char *tok)
+token_basename:
+mov rax, rdi
+.l:
+mov cl, [rdi]
+test cl, cl
+jz .done
+cmp cl, '/'
+jne .n
+lea rax, [rdi+1]
+.n:
+inc rdi
+jmp .l
+.done:
+ret
+; static int is_env_assign(const char *tok)
+is_env_assign:
+mov al, [rdi]
+cmp al, '_'
+je .first_ok
+cmp al, 'A'
+jb .no
+cmp al, 'Z'
+jle .first_ok
+cmp al, 'a'
+jb .no
+cmp al, 'z'
+jg .no
+.first_ok:
+inc rdi
+.scan:
+mov al, [rdi]
+test al, al
+jz .no
+cmp al, '='
+je .yes
+cmp al, '/'
+je .no
+cmp al, 34
+je .no
+cmp al, 39
+je .no
+inc rdi
+jmp .scan
+.yes:
+mov eax, 1
+ret
+.no:
+xor eax, eax
+ret
+; static void unquote_token_into(const char *tok, char *out, size_t cap)
+unquote_token_into:
+push rbx
+mov rbx, rdi
+xor ecx, ecx
+test rdx, rdx
+jz .done
+dec rdx
+mov al, [rbx]
+cmp al, 39
+je .strip_sq
+cmp al, 34
+je .strip_dq
+.cp_plain:
+mov al, [rbx]
+test al, al
+jz .term
+cmp rcx, rdx
+jae .term
+mov [rsi+rcx], al
+inc rcx
+inc rbx
+jmp .cp_plain
+.strip_sq:
+inc rbx
+.sq_l:
+mov al, [rbx]
+test al, al
+jz .term
+cmp al, 39
+jne .sq_store
+cmp byte [rbx+1], 0
+je .term
+.sq_store:
+cmp rcx, rdx
+jae .term
+mov [rsi+rcx], al
+inc rcx
+inc rbx
+jmp .sq_l
+.strip_dq:
+inc rbx
+.dq_l:
+mov al, [rbx]
+test al, al
+jz .term
+cmp al, 34
+jne .dq_esc
+cmp byte [rbx+1], 0
+je .term
+.dq_esc:
+cmp al, 92
+jne .dq_store
+mov ah, [rbx+1]
+test ah, ah
+jz .dq_store
+cmp ah, 34
+je .dq_unesc
+cmp ah, 92
+je .dq_unesc
+cmp ah, '$'
+je .dq_unesc
+cmp ah, 96
+jne .dq_store
+.dq_unesc:
+inc rbx
+mov al, ah
+.dq_store:
+cmp rcx, rdx
+jae .term
+mov [rsi+rcx], al
+inc rcx
+inc rbx
+jmp .dq_l
+.term:
+mov byte [rsi+rcx], 0
+.done:
+pop rbx
+ret
+; static const char *check_redline_span(const char *ptr, size_t len, int depth)
+check_redline_span:
+push rbx
+push rbp
+push r12
+push r13
+push r14
+push r15
+ALLOC_STACK 6728
+; P=6(48)+F=6728+8=6784 (6784 % 16 == 0)
+; [0..31]=shadow, [32]=ptr, [40]=end, [48]=depth, [56]=cur, [64]=seg_start, [72]=seg_end
+; [80..591]=tok_ptrs (64*8=512B), [592..4687]=tok_buf (4096B), [4688..6727]=unq_buf (2040B)
+mov [rsp+32], rdi
+add rsi, rdi
+mov [rsp+40], rsi
+mov [rsp+48], edx
+cmp edx, 4
+jg .ret_null
+mov [rsp+56], rdi
+.next_seg:
+mov r12, [rsp+56]
+mov r13, [rsp+40]
+cmp r12, r13
+jae .ret_null
+mov [rsp+64], r12
+xor ebx, ebx
+.scan_seg:
+cmp r12, r13
+jae .seg_found
+mov al, [r12]
+test bl, bl
+jnz .in_quote
+cmp al, 39
+jne .chk_dq
+mov bl, 39
+inc r12
+jmp .scan_seg
+.chk_dq:
+cmp al, 34
+jne .chk_bs
+mov bl, 34
+inc r12
+jmp .scan_seg
+.chk_bs:
+cmp al, 92
+jne .chk_sep
+lea rcx, [r12+1]
+cmp rcx, r13
+jae .seg_found
+add r12, 2
+jmp .scan_seg
+.chk_sep:
+cmp al, ';'
+je .seg_found
+cmp al, '|'
+je .seg_found
+cmp al, '&'
+je .seg_found
+cmp al, 10
+je .seg_found
+cmp al, 13
+je .seg_found
+cmp al, 96
+je .seg_found
+cmp al, '$'
+jne .adv_seg
+lea rcx, [r12+1]
+cmp rcx, r13
+jae .adv_seg
+cmp byte [r12+1], '('
+je .seg_found
+.adv_seg:
+inc r12
+jmp .scan_seg
+.in_quote:
+cmp bl, 39
+jne .in_dq
+cmp al, 39
+jne .adv_seg
+xor ebx, ebx
+inc r12
+jmp .scan_seg
+.in_dq:
+cmp al, 92
+jne .dq_end_chk
+lea rcx, [r12+1]
+cmp rcx, r13
+jae .adv_seg
+add r12, 2
+jmp .scan_seg
+.dq_end_chk:
+cmp al, 34
+jne .adv_seg
+xor ebx, ebx
+inc r12
+jmp .scan_seg
+.seg_found:
+mov [rsp+72], r12
+cmp r12, r13
+jae .eof_next
+cmp byte [r12], '$'
+jne .skip_one_sep
+add r12, 2
+jmp .save_next_cur
+.skip_one_sep:
+inc r12
+.save_next_cur:
+mov [rsp+56], r12
+jmp .tok_seg
+.eof_next:
+mov [rsp+56], r13
+.tok_seg:
+; tokenize [rsp+64]..[rsp+72] into tok_ptrs[0..63] using tok_buf
+mov r12, [rsp+64]
+mov r13, [rsp+72]
+xor r14d, r14d
+xor r15d, r15d
+.tok_ws:
+cmp r12, r13
+jae .tok_done
+mov al, [r12]
+cmp al, ' '
+je .tok_skip_ws
+cmp al, 9
+je .tok_skip_ws
+cmp al, '('
+je .tok_skip_ws
+cmp al, '{'
+je .tok_skip_ws
+jmp .tok_start
+.tok_skip_ws:
+inc r12
+jmp .tok_ws
+.tok_start:
+cmp r14d, 63
+jge .tok_done
+cmp r15d, 4080
+jge .tok_done
+lea rbp, [rsp+592]
+add rbp, r15
+mov [rsp+80+r14*8], rbp
+xor ebx, ebx
+.tok_ch:
+cmp r12, r13
+jae .tok_end
+mov al, [r12]
+test bl, bl
+jnz .tok_q
+cmp al, ' '
+je .tok_end
+cmp al, 9
+je .tok_end
+cmp al, ')'
+je .tok_end
+cmp al, '}'
+je .tok_end
+cmp al, 39
+jne .tok_chk_dq
+mov bl, 39
+jmp .tok_emit
+.tok_chk_dq:
+cmp al, 34
+jne .tok_chk_bs
+mov bl, 34
+jmp .tok_emit
+.tok_chk_bs:
+cmp al, 92
+jne .tok_emit
+cmp r15d, 4094
+jge .tok_end
+mov byte [rsp+592+r15], al
+inc r15d
+inc r12
+cmp r12, r13
+jae .tok_end
+mov al, [r12]
+jmp .tok_emit
+.tok_q:
+cmp bl, 39
+jne .tok_dq
+cmp al, 39
+jne .tok_emit
+xor ebx, ebx
+jmp .tok_emit
+.tok_dq:
+cmp al, 92
+jne .tok_dq_end
+cmp r15d, 4094
+jge .tok_end
+mov byte [rsp+592+r15], al
+inc r15d
+inc r12
+cmp r12, r13
+jae .tok_end
+mov al, [r12]
+jmp .tok_emit
+.tok_dq_end:
+cmp al, 34
+jne .tok_emit
+xor ebx, ebx
+.tok_emit:
+cmp r15d, 4094
+jge .tok_end
+mov byte [rsp+592+r15], al
+inc r15d
+inc r12
+jmp .tok_ch
+.tok_end:
+mov byte [rsp+592+r15], 0
+inc r15d
+inc r14d
+jmp .tok_ws
+.tok_done:
+; r14d = ntok
+test r14d, r14d
+jz .next_seg
+xor ebx, ebx
+.skip_prefix:
+cmp ebx, r14d
+jge .next_seg
+mov rdi, [rsp+80+rbx*8]
+call is_env_assign
+test eax, eax
+jz .chk_cmd_pfx
+inc ebx
+jmp .skip_prefix
+.chk_cmd_pfx:
+mov rdi, [rsp+80+rbx*8]
+call token_basename
+mov rbp, rax
+mov rdi, rbp
+lea rsi, [rel s_v_sudo]
+call strcmp wrt ..plt
+test eax, eax
+je .skip_pfx_flags
+mov rdi, rbp
+lea rsi, [rel s_v_env]
+call strcmp wrt ..plt
+test eax, eax
+je .skip_env_args
+mov rdi, rbp
+lea rsi, [rel s_v_command]
+call strcmp wrt ..plt
+test eax, eax
+je .skip_pfx_flags
+mov rdi, rbp
+lea rsi, [rel s_v_nohup]
+call strcmp wrt ..plt
+test eax, eax
+jne .chk_unwrap
+inc ebx
+jmp .skip_prefix
+.skip_pfx_flags:
+inc ebx
+.spf_l:
+cmp ebx, r14d
+jge .next_seg
+mov rdi, [rsp+80+rbx*8]
+cmp byte [rdi], '-'
+jne .skip_prefix
+inc ebx
+jmp .spf_l
+.skip_env_args:
+inc ebx
+.sea_l:
+cmp ebx, r14d
+jge .next_seg
+mov rdi, [rsp+80+rbx*8]
+cmp byte [rdi], '-'
+je .sea_n
+call is_env_assign
+test eax, eax
+jz .skip_prefix
+.sea_n:
+inc ebx
+jmp .sea_l
+.chk_unwrap:
+; unwrapping sh/bash/dash/zsh/rish -c/-lc <payload>
+mov rdi, rbp
+lea rsi, [rel s_v_sh]
+call strcmp wrt ..plt
+test eax, eax
+je .is_shell_wrap
+mov rdi, rbp
+lea rsi, [rel s_v_bash]
+call strcmp wrt ..plt
+test eax, eax
+je .is_shell_wrap
+mov rdi, rbp
+lea rsi, [rel s_v_dash]
+call strcmp wrt ..plt
+test eax, eax
+je .is_shell_wrap
+mov rdi, rbp
+lea rsi, [rel s_v_zsh]
+call strcmp wrt ..plt
+test eax, eax
+je .is_shell_wrap
+mov rdi, rbp
+lea rsi, [rel s_v_rish]
+call strcmp wrt ..plt
+test eax, eax
+jne .chk_adb_wrap
+.is_shell_wrap:
+lea r12d, [ebx+1]
+.sh_scan:
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_f_c]
+call strcmp wrt ..plt
+test eax, eax
+je .sh_found_c
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_f_lc]
+call strcmp wrt ..plt
+test eax, eax
+je .sh_found_c
+inc r12d
+jmp .sh_scan
+.sh_found_c:
+inc r12d
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rsp+4688]
+mov edx, 2040
+call unquote_token_into
+lea rdi, [rsp+4688]
+call strlen wrt ..plt
+lea rdi, [rsp+4688]
+mov rsi, rax
+mov edx, [rsp+48]
+inc edx
+call check_redline_span
+test rax, rax
+jnz .ret_reason
+jmp .next_seg
+.chk_adb_wrap:
+mov rdi, rbp
+lea rsi, [rel s_v_adb]
+call strcmp wrt ..plt
+test eax, eax
+jne .chk_verbs
+lea r12d, [ebx+1]
+.adb_scan:
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_v_shell]
+call strcmp wrt ..plt
+test eax, eax
+je .adb_shell_at
+mov rdi, [rsp+80+r12*8]
+cmp byte [rdi], '-'
+jne .adb_next
+mov al, [rdi+1]
+cmp al, 's'
+je .adb_skip2
+cmp al, 't'
+je .adb_skip2
+cmp al, 'H'
+je .adb_skip2
+cmp al, 'P'
+je .adb_skip2
+.adb_next:
+inc r12d
+jmp .adb_scan
+.adb_skip2:
+add r12d, 2
+jmp .adb_scan
+.adb_shell_at:
+inc r12d
+cmp r12d, r14d
+jge .next_seg
+lea eax, [r12d+1]
+cmp eax, r14d
+jne .adb_multi
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rsp+4688]
+mov edx, 2040
+call unquote_token_into
+lea rdi, [rsp+4688]
+call strlen wrt ..plt
+lea rdi, [rsp+4688]
+mov rsi, rax
+mov edx, [rsp+48]
+inc edx
+call check_redline_span
+test rax, rax
+jnz .ret_reason
+jmp .next_seg
+.adb_multi:
+mov byte [rsp+4688], 0
+xor r13d, r13d
+.adb_join:
+cmp r12d, r14d
+jge .adb_join_done
+test r13d, r13d
+jz .adb_no_sp
+cmp r13d, 2036
+jge .adb_join_done
+mov byte [rsp+4688+r13], ' '
+inc r13d
+.adb_no_sp:
+mov rdi, [rsp+80+r12*8]
+call strlen wrt ..plt
+mov r15, rax
+lea rcx, [r13+r15]
+cmp rcx, 2038
+jge .adb_join_done
+lea rdi, [rsp+4688+r13]
+mov rsi, [rsp+80+r12*8]
+mov rdx, r15
+call memcpy wrt ..plt
+add r13d, r15d
+inc r12d
+jmp .adb_join
+.adb_join_done:
+mov byte [rsp+4688+r13], 0
+lea rdi, [rsp+4688]
+mov rsi, r13
+mov edx, [rsp+48]
+inc edx
+call check_redline_span
+test rax, rax
+jnz .ret_reason
+jmp .next_seg
+.chk_verbs:
+; verb basename is in rbp, first arg index is ebx+1
+mov rdi, rbp
+lea rsi, [rel s_v_rm]
+call strcmp wrt ..plt
+test eax, eax
+je .handle_rm
+mov rdi, rbp
+lea rsi, [rel s_v_mkfs]
+call strcmp wrt ..plt
+test eax, eax
+je .handle_mkfs
+mov rdi, rbp
+lea rsi, [rel s_v_mkfs_dot]
+call cstr_starts_with
+test eax, eax
+jnz .handle_mkfs
+mov rdi, rbp
+lea rsi, [rel s_v_dd]
+call strcmp wrt ..plt
+test eax, eax
+je .handle_dd
+mov rdi, rbp
+lea rsi, [rel s_v_pm]
+call strcmp wrt ..plt
+test eax, eax
+je .handle_pm
+mov rdi, rbp
+lea rsi, [rel s_v_cmd]
+call strcmp wrt ..plt
+test eax, eax
+jne .next_seg
+lea eax, [ebx+1]
+cmp eax, r14d
+jge .next_seg
+mov rdi, [rsp+80+rax*8]
+lea rsi, [rel s_v_pkg]
+call strcmp wrt ..plt
+test eax, eax
+jne .next_seg
+inc ebx
+jmp .handle_pm
+.handle_rm:
+xor r13d, r13d
+xor r15d, r15d
+lea r12d, [ebx+1]
+.rm_scan:
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+test r15d, r15d
+jnz .rm_pos
+cmp byte [rdi], '-'
+jne .rm_pos
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_f_dd]
+call strcmp wrt ..plt
+test eax, eax
+jz .rm_set_dd
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_f_rec]
+call strcmp wrt ..plt
+test eax, eax
+jz .rm_set_rec
+mov rdi, [rsp+80+r12*8]
+cmp byte [rdi+1], '-'
+je .rm_next
+.rm_flag_ch:
+inc rdi
+mov al, [rdi]
+test al, al
+jz .rm_next
+cmp al, 'r'
+je .rm_set_rec
+cmp al, 'R'
+je .rm_set_rec
+jmp .rm_flag_ch
+.rm_set_dd:
+mov r15d, 1
+jmp .rm_next
+.rm_set_rec:
+mov r13d, 1
+jmp .rm_next
+.rm_pos:
+test r13d, r13d
+jz .rm_next
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rsp+4688]
+mov edx, 2040
+call unquote_token_into
+lea rbx, [rel rm_danger_targets]
+.rm_cmp_l:
+mov rsi, [rbx]
+test rsi, rsi
+jz .rm_next
+lea rdi, [rsp+4688]
+call strcmp wrt ..plt
+test eax, eax
+jz .ret_rm_deny
+add rbx, 8
+jmp .rm_cmp_l
+.rm_next:
+inc r12d
+jmp .rm_scan
+.ret_rm_deny:
+lea rax, [rel s_rsn_rm]
+jmp .ret_reason
+.handle_mkfs:
+lea r12d, [ebx+1]
+.mkfs_l:
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rsp+4688]
+mov edx, 2040
+call unquote_token_into
+lea rdi, [rsp+4688]
+lea rsi, [rel s_dev_pfx]
+call cstr_starts_with
+test eax, eax
+jnz .ret_mkfs_deny
+inc r12d
+jmp .mkfs_l
+.ret_mkfs_deny:
+lea rax, [rel s_rsn_mkfs]
+jmp .ret_reason
+.handle_dd:
+lea r12d, [ebx+1]
+.dd_l:
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rsp+4688]
+mov edx, 2040
+call unquote_token_into
+lea rdi, [rsp+4688]
+lea rsi, [rel s_dd_sd]
+call cstr_starts_with
+test eax, eax
+jnz .ret_dd_deny
+lea rdi, [rsp+4688]
+lea rsi, [rel s_dd_nvme]
+call cstr_starts_with
+test eax, eax
+jnz .ret_dd_deny
+lea rdi, [rsp+4688]
+lea rsi, [rel s_dd_vd]
+call cstr_starts_with
+test eax, eax
+jnz .ret_dd_deny
+lea rdi, [rsp+4688]
+lea rsi, [rel s_dd_xvd]
+call cstr_starts_with
+test eax, eax
+jnz .ret_dd_deny
+lea rdi, [rsp+4688]
+lea rsi, [rel s_dd_mmc]
+call cstr_starts_with
+test eax, eax
+jnz .ret_dd_deny
+lea rdi, [rsp+4688]
+lea rsi, [rel s_dd_blk]
+call cstr_starts_with
+test eax, eax
+jnz .ret_dd_deny
+inc r12d
+jmp .dd_l
+.ret_dd_deny:
+lea rax, [rel s_rsn_dd]
+jmp .ret_reason
+.handle_pm:
+lea r12d, [ebx+1]
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_pm_uninst]
+call strcmp wrt ..plt
+test eax, eax
+je .pm_chk_pkgs
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_pm_clear]
+call strcmp wrt ..plt
+test eax, eax
+je .pm_chk_pkgs
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_pm_dis]
+call strcmp wrt ..plt
+test eax, eax
+je .pm_chk_pkgs
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_pm_disu]
+call strcmp wrt ..plt
+test eax, eax
+jne .next_seg
+.pm_chk_pkgs:
+inc r12d
+.pm_pkg_l:
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rsp+4688]
+mov edx, 2040
+call unquote_token_into
+lea rdi, [rsp+4688]
+lea rsi, [rel s_pkg_shizuku]
+call strcmp wrt ..plt
+test eax, eax
+je .ret_pm_deny
+lea rdi, [rsp+4688]
+lea rsi, [rel s_pkg_sysui]
+call strcmp wrt ..plt
+test eax, eax
+je .ret_pm_deny
+lea rdi, [rsp+4688]
+lea rsi, [rel s_pkg_settings]
+call strcmp wrt ..plt
+test eax, eax
+je .ret_pm_deny
+inc r12d
+jmp .pm_pkg_l
+.ret_pm_deny:
+lea rax, [rel s_rsn_pm]
+jmp .ret_reason
+.ret_null:
+xor eax, eax
+.ret_reason:
+add rsp, 6728
+pop r15
+pop r14
+pop r13
+pop r12
+pop rbp
+pop rbx
+ret
+; const char *check_redline_command(const char *cmd)
+check_redline_command:
+push rbx
+test rdi, rdi
+jz .null
+cmp byte [rdi], 0
+je .null
+mov rbx, rdi
+call strlen wrt ..plt
+mov rdi, rbx
+mov rsi, rax
+xor edx, edx
+call check_redline_span
+pop rbx
+ret
+.null:
+xor eax, eax
+pop rbx
+ret
+; int64_t read_latest_context_tokens(const char *transcript_path, char *model_out, size_t model_cap, int *saw_checkpoint_out)
 read_latest_context_tokens:
 push rbx
 push rbp
@@ -69,10 +991,24 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 56
-; [0..31]=line_arena, [32]=tail_ptr, [40]=tail_len
+sub rsp, 88
+; P=6(48)+F=88+8=144 (144 % 16 == 0)
+; [0..31]=line_arena, [32]=tail_ptr, [40]=tail_len, [48]=model_out, [56]=model_cap, [64]=saw_ckpt_out
 mov qword [rsp+32], 0
 mov qword [rsp+40], 0
+mov [rsp+48], rsi
+mov [rsp+56], rdx
+mov [rsp+64], rcx
+test rsi, rsi
+jz .no_init_mod
+test rdx, rdx
+jz .no_init_mod
+mov byte [rsi], 0
+.no_init_mod:
+test rcx, rcx
+jz .no_init_ck
+mov dword [rcx], 0
+.no_init_ck:
 test rdi, rdi
 jz .ret_zero
 cmp byte [rdi], 0
@@ -109,7 +1045,6 @@ jmp .process_line_update
 .process_line:
 mov r12, rbx
 .process_line_update:
-; r14..r15 is one line
 .trim_l:
 cmp r14, r15
 jae .scan_back
@@ -145,11 +1080,50 @@ mov rdi, rbp
 lea rsi, [rel s_k_type]
 lea rdx, [rel s_empty_str]
 call json_obj_get_str
+mov [rsp+72], rax
 mov rdi, rax
+lea rsi, [rel s_checkpoint]
+call cstr_eq
+test eax, eax
+jnz .found_checkpoint
+mov rdi, [rsp+72]
 lea rsi, [rel s_planner]
 call cstr_eq
 test eax, eax
 jz .next_line_free
+mov rdi, rbp
+lea rsi, [rel s_k_model]
+lea rdx, [rel s_empty_str]
+call json_obj_get_str
+mov rcx, [rsp+48]
+test rcx, rcx
+jz .sum_planner
+cmp byte [rcx], 0
+jne .sum_planner
+cmp byte [rax], 0
+je .sum_planner
+mov rdi, rcx
+mov rsi, [rsp+56]
+lea rdx, [rel s_empty_str]
+mov rdx, rax
+; copy model_out safely
+mov rcx, [rsp+56]
+dec rcx
+xor r8d, r8d
+.cp_mod:
+mov al, [rdx+r8]
+test al, al
+jz .cp_mod_end
+cmp r8, rcx
+jae .cp_mod_end
+mov r9, [rsp+48]
+mov [r9+r8], al
+inc r8
+jmp .cp_mod
+.cp_mod_end:
+mov r9, [rsp+48]
+mov byte [r9+r8], 0
+.sum_planner:
 mov rdi, rbp
 lea rsi, [rel s_k_in_tok]
 xor edx, edx
@@ -173,6 +1147,27 @@ mov rdi, [rsp+32]
 call free wrt ..plt
 mov rax, r14
 jmp .done
+.found_checkpoint:
+mov rcx, [rsp+64]
+test rcx, rcx
+jz .ckpt_tok
+mov dword [rcx], 1
+.ckpt_tok:
+mov rdi, rbp
+lea rsi, [rel s_k_out_tok]
+xor edx, edx
+call json_obj_get_int
+cmp rax, 1
+jae .ckpt_ret
+mov eax, 1
+.ckpt_ret:
+mov r14, rax
+lea rdi, [rsp]
+call arena_destroy
+mov rdi, [rsp+32]
+call free wrt ..plt
+mov rax, r14
+jmp .done
 .next_line_free:
 lea rdi, [rsp]
 call arena_destroy
@@ -183,12 +1178,191 @@ call free wrt ..plt
 .ret_zero:
 xor eax, eax
 .done:
+add rsp, 88
+pop r15
+pop r14
+pop r13
+pop r12
+pop rbp
+pop rbx
+ret
+; static int64_t resolve_adaptive_threshold(const char *model_str, int64_t *ceiling_out)
+resolve_adaptive_threshold:
+push rbx
+push rbp
+push r12
+push r13
+push r14
+push r15
+sub rsp, 56
+; P=6(48)+F=56+8=112 (112 % 16 == 0)
+; [0..31]=arena, [32]=model_str, [40]=ceiling_out, [48]=file_len
+mov [rsp+32], rdi
+mov [rsp+40], rsi
+test rsi, rsi
+jz .no_zero_ceil
+mov qword [rsi], 0
+.no_zero_ceil:
+lea rdi, [rel s_env_thresh]
+call getenv wrt ..plt
+test rax, rax
+jz .try_active_settings
+cmp byte [rax], 0
+je .try_active_settings
+mov rdi, rax
+mov esi, HOOK_THRESHOLD_DEFAULT
+mov edx, HOOK_THRESHOLD_MIN
+mov ecx, HOOK_THRESHOLD_MAX
+call parse_i64_clamped
+jmp .done
+.try_active_settings:
+lea rdi, [rel s_env_act_set]
+call getenv wrt ..plt
+test rax, rax
+jz .ret_default
+cmp byte [rax], 0
+je .ret_default
+mov rdi, rax
+lea rsi, [rsp+48]
+call read_file_all
+test rax, rax
+jz .ret_default
+mov r12, rax
+lea rdi, [rsp]
+call arena_init
+lea rdi, [rsp]
+mov rsi, r12
+mov rdx, [rsp+48]
+call json_parse
+mov r13, rax
+mov rdi, r12
+call free wrt ..plt
+test r13, r13
+jz .destroy_default
+cmp qword [r13+JVAL_TYPE], J_OBJ
+jne .destroy_default
+mov rdi, r13
+lea rsi, [rel s_k_cmc]
+call json_obj_get
+test rax, rax
+jz .destroy_default
+cmp qword [rax+JVAL_TYPE], J_OBJ
+jne .destroy_default
+mov rdi, rax
+lea rsi, [rel s_k_cm]
+call json_obj_get
+test rax, rax
+jz .destroy_default
+cmp qword [rax+JVAL_TYPE], J_OBJ
+jne .destroy_default
+mov r14, rax
+; determine slug: model_str if non-empty and != "auto", else settings.model
+mov r15, [rsp+32]
+test r15, r15
+jz .use_set_mod
+cmp byte [r15], 0
+je .use_set_mod
+mov rdi, r15
+lea rsi, [rel s_auto]
+call cstr_eq
+test eax, eax
+jz .strip_pfx
+.use_set_mod:
+mov rdi, r13
+lea rsi, [rel s_k_model]
+lea rdx, [rel s_empty_str]
+call json_obj_get_str
+mov r15, rax
+.strip_pfx:
+cmp byte [r15], 0
+je .destroy_default
+mov rdi, r15
+lea rsi, [rel s_pfx_gemapi]
+call cstr_starts_with
+test eax, eax
+jz .lookup_slug
+add r15, 13
+.lookup_slug:
+mov rdi, r14
+mov rsi, r15
+call json_obj_get
+test rax, rax
+jz .destroy_default
+cmp qword [rax+JVAL_TYPE], J_OBJ
+jne .destroy_default
+mov rdi, rax
+lea rsi, [rel s_k_maxtok]
+xor edx, edx
+call json_obj_get_int
+test rax, rax
+jle .destroy_default
+mov r15, rax
+mov rcx, [rsp+40]
+test rcx, rcx
+jz .calc_thresh
+mov [rcx], r15
+.calc_thresh:
+imul rax, r15, 65
+mov rcx, 100
+xor edx, edx
+div rcx
+cmp rax, 48000
+jge .chk_ceil_cap
+mov eax, 48000
+.chk_ceil_cap:
+cmp rax, HOOK_THRESHOLD_DEFAULT
+jle .ret_adaptive
+mov eax, HOOK_THRESHOLD_DEFAULT
+.ret_adaptive:
+mov r12, rax
+lea rdi, [rsp]
+call arena_destroy
+mov rax, r12
+jmp .done
+.destroy_default:
+lea rdi, [rsp]
+call arena_destroy
+.ret_default:
+mov eax, HOOK_THRESHOLD_DEFAULT
+.done:
 add rsp, 56
 pop r15
 pop r14
 pop r13
 pop r12
 pop rbp
+pop rbx
+ret
+; static int is_env_disabled(const char *name)
+is_env_disabled:
+push rbx
+call getenv wrt ..plt
+test rax, rax
+jz .no
+cmp byte [rax], 0
+je .no
+mov rbx, rax
+mov rdi, rbx
+lea rsi, [rel s_0]
+call cstr_eq
+test eax, eax
+jnz .yes
+mov rdi, rbx
+lea rsi, [rel s_off]
+call cstr_ieq
+test eax, eax
+jnz .yes
+mov rdi, rbx
+lea rsi, [rel s_false]
+call cstr_ieq
+test eax, eax
+jnz .yes
+.no:
+xor eax, eax
+pop rbx
+ret
+.yes:
+mov eax, 1
 pop rbx
 ret
 ; int hook_compact_main(int argc, char **argv)
@@ -199,10 +1373,13 @@ push r12
 push r13
 push r14
 push r15
-ALLOC_STACK 8792
-; frame map: [0..23]=stdin_sb, [24..55]=main_arena, [56..79]=out_sb, [80..87]=state_ptr,
+ALLOC_STACK 9224
+; P=6(48)+F=9224+8=9280 (9280 % 16 == 0)
+; [0..23]=stdin_sb, [24..55]=main_arena, [56..79]=out_sb, [80..87]=state_ptr,
 ; [88..95]=threshold, [96..103]=cooldown, [104..111]=ctx_tok, [112..119]=cur_step,
-; [120..127]=conv_id, [128..135]=all_state, [136..4231]=scratch_dir, [4232..8327]=state_path, [8328..8775]=reminder_buf
+; [120..127]=conv_id, [128..135]=all_state, [136..143]=ceiling_tok, [144..151]=cwd_ptr,
+; [152..159]=saw_ckpt_i32, [160..167]=has_mem_i32, [168..311]=stat_buf(144B),
+; [312..567]=model_buf(256B), [568..4663]=scratch_dir/mem_path, [4664..8759]=state_path, [8760..9223]=msg_buf(464B)
 lea rdi, [rsp]
 mov esi, 4096
 call sb_init
@@ -213,15 +1390,15 @@ mov esi, 512
 call sb_init
 .read_stdin:
 mov edi, STDIN_FD
-lea rsi, [rsp+8328]
-mov edx, 448
+lea rsi, [rsp+8760]
+mov edx, 464
 call read wrt ..plt
 test rax, rax
 js .chk_eintr
 jz .parse_in
 mov rdx, rax
 lea rdi, [rsp]
-lea rsi, [rsp+8328]
+lea rsi, [rsp+8760]
 call sb_append
 jmp .read_stdin
 .chk_eintr:
@@ -247,6 +1424,198 @@ jz .emit_empty
 cmp qword [rax+JVAL_TYPE], J_OBJ
 jne .emit_empty
 mov rbx, rax
+; resolve cwd_ptr from "cwd" or workspacePaths[0]
+mov rdi, rbx
+lea rsi, [rel s_k_cwd]
+lea rdx, [rel s_empty_str]
+call json_obj_get_str
+mov [rsp+144], rax
+cmp byte [rax], 0
+jne .chk_event
+mov rdi, rbx
+lea rsi, [rel s_k_ws]
+call json_obj_get
+test rax, rax
+jz .chk_event
+cmp qword [rax+JVAL_TYPE], J_ARR
+jne .chk_event
+mov rax, [rax+JVAL_VAL]
+test rax, rax
+jz .chk_event
+mov rax, [rax+JELEM_VAL]
+test rax, rax
+jz .chk_event
+cmp qword [rax+JVAL_TYPE], J_STR
+jne .chk_event
+mov rax, [rax+JVAL_VAL]
+mov [rsp+144], rax
+.chk_event:
+mov rdi, rbx
+lea rsi, [rel s_k_event]
+lea rdx, [rel s_empty_str]
+call json_obj_get_str
+mov r12, rax
+mov rdi, r12
+lea rsi, [rel s_ev_pretool]
+call cstr_eq
+test eax, eax
+jnz .handle_pretool
+mov rdi, r12
+lea rsi, [rel s_ev_sess]
+call cstr_eq
+test eax, eax
+jnz .handle_session_start
+cmp byte [r12], 0
+jne .handle_preinv
+mov rdi, rbx
+lea rsi, [rel s_k_toolcall]
+call json_obj_get
+test rax, rax
+jnz .handle_pretool
+jmp .handle_preinv
+.handle_pretool:
+lea rdi, [rel s_env_redline]
+call is_env_disabled
+test eax, eax
+jnz .emit_allow
+mov rdi, rbx
+lea rsi, [rel s_k_toolcall]
+call json_obj_get
+test rax, rax
+jz .emit_allow
+cmp qword [rax+JVAL_TYPE], J_OBJ
+jne .emit_allow
+mov r12, rax
+mov rdi, r12
+lea rsi, [rel s_k_name]
+lea rdx, [rel s_empty_str]
+call json_obj_get_str
+mov rdi, rax
+lea rsi, [rel s_tool_runcmd]
+call cstr_eq
+test eax, eax
+jz .emit_allow
+mov rdi, r12
+lea rsi, [rel s_k_args]
+call json_obj_get
+test rax, rax
+jz .emit_allow
+cmp qword [rax+JVAL_TYPE], J_OBJ
+jne .emit_allow
+mov rdi, rax
+lea rsi, [rel s_k_cmdline]
+lea rdx, [rel s_empty_str]
+call json_obj_get_str
+mov rdi, rax
+call check_redline_command
+test rax, rax
+jz .emit_allow
+mov r12, rax
+lea rdi, [rsp+24]
+call json_new_obj
+mov r13, rax
+lea rdi, [rsp+24]
+mov rsi, r13
+lea rdx, [rel s_k_decision]
+lea rcx, [rel s_deny]
+call json_obj_set_str
+lea rdi, [rsp+24]
+mov rsi, r13
+lea rdx, [rel s_k_reason]
+mov rcx, r12
+call json_obj_set_str
+lea rdi, [rsp+56]
+call sb_reset
+mov rdi, r13
+lea rsi, [rsp+56]
+xor edx, edx
+call json_write
+mov rdi, [rsp+56+SB_DATA]
+mov rsi, [rsp+56+SB_LEN]
+jmp .write_stdout
+.emit_allow:
+lea rdi, [rel s_allow_json]
+mov esi, 20
+jmp .write_stdout
+.handle_session_start:
+lea rdi, [rel s_env_mem_prime]
+call is_env_disabled
+test eax, eax
+jnz .emit_empty
+mov rdx, [rsp+144]
+test rdx, rdx
+jz .emit_empty
+cmp byte [rdx], 0
+je .emit_empty
+lea rdi, [rsp+568]
+mov esi, 4096
+lea rcx, [rel s_memory_fn]
+call path_join
+lea rdi, [rsp+568]
+lea rsi, [rsp+168]
+call file_stat
+test eax, eax
+jnz .emit_empty
+mov eax, [rsp+168+STAT_OFF_MODE]
+and eax, S_IFMT
+cmp eax, S_IFREG
+jne .emit_empty
+mov r8, [rsp+168+STAT_OFF_SIZE]
+test r8, r8
+jle .emit_empty
+cmp r8, 6000
+jg .sess_over
+lea rdx, [rel s_fmt_mem_ok]
+jmp .sess_fmt
+.sess_over:
+lea rdx, [rel s_fmt_mem_over]
+.sess_fmt:
+lea rdi, [rsp+8760]
+mov esi, 464
+lea rcx, [rsp+568]
+xor eax, eax
+call snprintf wrt ..plt
+lea rdi, [rsp+24]
+call json_new_obj
+mov rbx, rax
+lea rdi, [rsp+24]
+call json_new_obj
+mov r12, rax
+lea rdi, [rsp+24]
+call json_new_obj
+mov r13, rax
+lea rdi, [rsp+24]
+mov rsi, r13
+lea rdx, [rel s_k_sysmsg]
+lea rcx, [rsp+8760]
+call json_obj_set_str
+lea rdi, [rsp+24]
+mov rsi, r12
+lea rdx, [rel s_k_sysmsg]
+mov rcx, r13
+call json_obj_set
+lea rdi, [rsp+24]
+call json_new_arr
+mov r14, rax
+lea rdi, [rsp+24]
+mov rsi, r14
+mov rdx, r12
+call json_arr_append
+lea rdi, [rsp+24]
+mov rsi, rbx
+lea rdx, [rel s_k_inject]
+mov rcx, r14
+call json_obj_set
+lea rdi, [rsp+56]
+call sb_reset
+mov rdi, rbx
+lea rsi, [rsp+56]
+xor edx, edx
+call json_write
+mov rdi, [rsp+56+SB_DATA]
+mov rsi, [rsp+56+SB_LEN]
+jmp .write_stdout
+.handle_preinv:
 mov rdi, rbx
 lea rsi, [rel s_k_inv]
 xor edx, edx
@@ -277,14 +1646,6 @@ lea rsi, [rel s_k_step]
 xor edx, edx
 call json_obj_get_int
 mov [rsp+112], rax
-lea rdi, [rel s_env_thresh]
-call getenv wrt ..plt
-mov rdi, rax
-mov esi, HOOK_THRESHOLD_DEFAULT
-mov edx, HOOK_THRESHOLD_MIN
-mov ecx, HOOK_THRESHOLD_MAX
-call parse_i64_clamped
-mov [rsp+88], rax
 lea rdi, [rel s_env_cool]
 call getenv wrt ..plt
 mov rdi, rax
@@ -294,20 +1655,27 @@ mov ecx, 200
 call parse_i64_clamped
 mov [rsp+96], rax
 mov rdi, r12
+lea rsi, [rsp+312]
+mov edx, 256
+lea rcx, [rsp+152]
 call read_latest_context_tokens
 mov [rsp+104], rax
+lea rdi, [rsp+312]
+lea rsi, [rsp+136]
+call resolve_adaptive_threshold
+mov [rsp+88], rax
 ; compute state_path if artifact_dir non-empty
-mov byte [rsp+4232], 0
+mov byte [rsp+4664], 0
 cmp byte [r13], 0
 je .no_state_file
-lea rdi, [rsp+136]
+lea rdi, [rsp+568]
 mov esi, 4096
 mov rdx, r13
 lea rcx, [rel s_scratch_sub]
 call path_join
-lea rdi, [rsp+4232]
+lea rdi, [rsp+4664]
 mov esi, 4096
-lea rdx, [rsp+136]
+lea rdx, [rsp+568]
 lea rcx, [rel s_state_fn]
 call path_join
 .no_state_file:
@@ -315,9 +1683,9 @@ call path_join
 lea rdi, [rsp+24]
 call json_new_obj
 mov [rsp+128], rax
-cmp byte [rsp+4232], 0
+cmp byte [rsp+4664], 0
 je .chk_thresh
-lea rdi, [rsp+4232]
+lea rdi, [rsp+4664]
 lea rsi, [rsp+80]
 call read_file_all
 test rax, rax
@@ -364,6 +1732,21 @@ xor edx, edx
 call json_obj_get_int
 mov r13, rax
 .got_conv_state:
+; if CHECKPOINT was just seen, clear stale state for conversationId and emit {}
+cmp dword [rsp+152], 0
+jz .chk_ctx_tok
+cmp byte [rsp+4664], 0
+je .emit_empty
+mov rdi, r14
+mov rsi, [rsp+120]
+call json_obj_get
+test rax, rax
+jz .emit_empty
+mov rdi, r14
+mov rsi, [rsp+120]
+call json_obj_remove
+jmp .save_and_empty
+.chk_ctx_tok:
 ; r15=last_tokens, r12=last_bucket, r13=last_step
 mov rax, [rsp+104]
 test rax, rax
@@ -371,7 +1754,7 @@ jle .emit_empty
 cmp rax, [rsp+88]
 jge .above_thresh
 ; below threshold: reset if context_tokens * 10 <= last_tokens * 6
-cmp byte [rsp+4232], 0
+cmp byte [rsp+4664], 0
 je .emit_empty
 test r15, r15
 jle .emit_empty
@@ -411,7 +1794,7 @@ cmp rax, [rsp+96]
 jl .emit_empty
 .do_emit_reminder:
 ; save state if state_path != ""
-cmp byte [rsp+4232], 0
+cmp byte [rsp+4664], 0
 je .build_output
 lea rdi, [rsp+24]
 call json_new_obj
@@ -457,12 +1840,27 @@ mov rdi, r14
 lea rsi, [rsp+56]
 xor edx, edx
 call json_write
-lea rdi, [rsp+4232]
+lea rdi, [rsp+4664]
 mov rsi, [rsp+56+SB_DATA]
 mov rdx, [rsp+56+SB_LEN]
 xor ecx, ecx
 call write_text_atomic
 .build_output:
+; check if <cwd>/MEMORY.md exists
+mov dword [rsp+160], 0
+mov rdx, [rsp+144]
+test rdx, rdx
+jz .fmt_rem
+cmp byte [rdx], 0
+je .fmt_rem
+lea rdi, [rsp+568]
+mov esi, 4096
+lea rcx, [rel s_memory_fn]
+call path_join
+lea rdi, [rsp+568]
+call is_regular_file
+mov [rsp+160], eax
+.fmt_rem:
 mov rax, [rsp+104]
 mov rcx, 1000
 xor edx, edx
@@ -471,13 +1869,47 @@ cmp rax, 1
 jae .k_ok
 mov eax, 1
 .k_ok:
-lea rdi, [rsp+8328]
-mov esi, 448
-lea rdx, [rel s_fmt_reminder]
-mov rcx, rax
+mov rbx, rax
+mov rax, [rsp+136]
+test rax, rax
+jle .no_ceil_msg
+xor edx, edx
+mov rcx, 1000
+div rcx
+cmp rax, 1
+jae .ck_ok
+mov eax, 1
+.ck_ok:
+cmp dword [rsp+160], 0
+jz .ceil_nomem
+lea rdx, [rel s_fmt_rem_ceil_mem]
+jmp .ceil_fmt
+.ceil_nomem:
+lea rdx, [rel s_fmt_rem_ceil_nomem]
+.ceil_fmt:
+lea rdi, [rsp+8760]
+mov esi, 464
+mov rcx, rbx
+mov r8, rax
+mov r9, [rsp+112]
+xor eax, eax
+call snprintf wrt ..plt
+jmp .mk_preinv_json
+.no_ceil_msg:
+cmp dword [rsp+160], 0
+jz .noceil_nomem
+lea rdx, [rel s_fmt_rem_mem]
+jmp .noceil_fmt
+.noceil_nomem:
+lea rdx, [rel s_fmt_rem_nomem]
+.noceil_fmt:
+lea rdi, [rsp+8760]
+mov esi, 464
+mov rcx, rbx
 mov r8, [rsp+112]
 xor eax, eax
 call snprintf wrt ..plt
+.mk_preinv_json:
 lea rdi, [rsp+24]
 call json_new_obj
 mov rbx, rax
@@ -490,7 +1922,7 @@ mov r13, rax
 lea rdi, [rsp+24]
 mov rsi, r13
 lea rdx, [rel s_k_sysmsg]
-lea rcx, [rsp+8328]
+lea rcx, [rsp+8760]
 call json_obj_set_str
 lea rdi, [rsp+24]
 mov rsi, r12
@@ -530,7 +1962,7 @@ mov rdi, r14
 lea rsi, [rsp+56]
 xor edx, edx
 call json_write
-lea rdi, [rsp+4232]
+lea rdi, [rsp+4664]
 mov rsi, [rsp+56+SB_DATA]
 mov rdx, [rsp+56+SB_LEN]
 xor ecx, ecx
@@ -550,7 +1982,7 @@ call arena_destroy
 lea rdi, [rsp]
 call sb_free
 xor eax, eax
-add rsp, 8792
+add rsp, 9224
 pop r15
 pop r14
 pop r13

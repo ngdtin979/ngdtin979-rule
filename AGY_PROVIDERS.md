@@ -48,6 +48,10 @@ agy provider config vilao
 agy provider config vilao --set AGY_MAX_CONTEXT=128000 --set AGY_REASONING_EFFORT=medium --model opc/deepseek-v4.1-flash
 agy provider add openrouter --upstream https://openrouter.ai/api/v1
 agy provider set-key openrouter
+agy provider doctor openrouter
+agy provider test openrouter
+agy provider proxy status openrouter
+agy provider version
 agy provider remove openrouter
 ```
 

@@ -54,9 +54,11 @@ Use this skill to manage providers (`google` default, `vilao`, and custom OpenAI
      agy provider config <provider> --unset AGY_INCLUDE_MODELS
      ```
 
-5. **Change Default Provider (`default`), Sync (`sync`), or Clear Key (`clear-key`)**:
+5. **Change Default Provider (`default`), Sync (`sync`), Diagnose (`doctor`/`test`), or Clear Key (`clear-key`)**:
    - Default provider: `agy provider default google` (or `vilao`, or `<id>`).
    - Sync models: `agy provider sync <provider>` then `agy provider key-status <provider>`.
+   - Diagnose & live probe: `agy provider doctor <provider>` and `agy provider test <provider>`.
+   - Proxy control & version: `agy provider proxy <start|stop|restart|status|stats|logs> <provider>` and `agy provider version`.
    - Clear key: `agy provider clear-key <provider>`.
 
 ## Security Guardrails

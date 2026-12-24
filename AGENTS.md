@@ -19,10 +19,10 @@ Khi các quy tắc phát sinh xung đột, phân giải từ cao xuống thấp 
 - **Bậc 1 (Hành động & Kết quả — Object-Level):** Mã nguồn, lệnh hoặc phương án này có đáp ứng đúng yêu cầu, đúng cú pháp/kiểu/ABI, xử lý đủ biên (null, rỗng, tràn số, race condition, encoding, lỗi I/O) và đạt các quy tắc hiện hành không?
 - **Bậc 2 (Phương pháp & Gốc rễ — Meta-Method):** Cách này xử lý **nguyên nhân gốc rễ** hay chỉ vá triệu chứng bề mặt? Có đánh đổi ẩn về hiệu năng, bộ nhớ, bảo mật, độ phức tạp hay chi phí bảo trì không? Có cách trực diện và ít bề mặt lỗi hơn không?
 - **Bậc 3 (Giả định, Tiêu chí & Điểm mù — Epistemic / Third-Order):**
-  1. **Giả định ngầm chưa chứng minh:** Điều gì đang mặc nhiên coi là đúng mà chưa kiểm thực tế (`/sdcard` `noexec`, nhiều thiết bị ADB, phiên bản SDK, side-effect hàm gốc, giới hạn ngữ cảnh)?
-  2. **Lệch khung & hệ quả bậc 2–3:** Yêu cầu bề mặt có che khuất mục tiêu hệ thống sâu hơn hoặc phá bất biến ở mô-đun khác không?
-  3. **Tự nghi vấn phép kiểm chứng (Anti-False-Positive):** Phép thử sắp chạy có chứng minh thực chất runtime hay chỉ là kiểm tra hình thức tự xác nhận (tautological pass)?
-  4. **Điểm mù do chính quy tắc tạo ra:** Áp dụng máy móc một quy tắc cứng có vô tình gây lỗi an toàn, đánh giá kép biểu thức, rò rỉ tài nguyên hay hỏng định dạng cú pháp không?
+  1. **Giả định ngầm chưa chứng minh (Cross-ABI & Cross-Shell):** Kiểm thực tế `/sdcard` `noexec`, nhiều thiết bị ADB, phiên bản SDK, side-effect hàm gốc, và **khác biệt shell/ABI** (`sh -c` vs `cmd.exe /c` dấu `/` và trích dẫn, SysV vs Win64 shadow space & stack probe, UCRT `fd` vs Winsock `SOCKET`).
+  2. **Lệch khung & hệ quả bậc 2–3 (Coupling Invariants):** Yêu cầu bề mặt có che khuất bất biến ở mô-đun khác không (vd: `always-proceed` cần `PreToolUse` Red-Line guard; `/compact` `CHECKPOINT` cần reset state hook; `AGY_ACTIVE_SETTINGS` điều chỉnh ngưỡng theo `maxTokens` model).
+  3. **Tự nghi vấn phép kiểm chứng (Anti-False-Positive & Negative Control):** Phép thử sắp chạy có chứng minh thực chất runtime qua đúng shell/entry point thật hay chỉ là kiểm tra hình thức? Luôn kèm **negative control** cho các bộ lọc/guard.
+  4. **Điểm mù do chính quy tắc tạo ra (Verb-Aware Guard):** Áp dụng máy móc quy tắc cứng có vô tình chặn nhầm chuỗi trong `grep`/`git commit` hoặc gây đánh giá kép, rò rỉ tài nguyên hay hỏng cú pháp không? Phân tách ngữ cảnh động từ thực thi khỏi dữ liệu chuỗi.
 
 ### 1.2 Áp dụng Đồng thời (Concurrent Inline Execution)
 Không chờ làm xong hay gặp lỗi mới phản tư hồi cứu. Cả 3 bậc chạy song song tại **3 chốt bắt buộc**:
@@ -40,13 +40,14 @@ Không chờ làm xong hay gặp lỗi mới phản tư hồi cứu. Cả 3 bậ
 - **Đọc trước khi sửa, xác minh trước khi khẳng định:** Cấm suy đoán nội dung tệp, symbol, đường dẫn hay trạng thái công cụ khi chưa đọc/kiểm tra thực tế.
 - **Trung thực tuyệt đối về kiểm chứng:** Chỉ báo hoàn tất/PASS khi có đầu ra thực tế xác nhận sau lần sửa cuối. Phân tách rõ *đã kiểm chứng thực tế*, *giả thuyết chưa xác minh*, và *phạm vi chưa chạy thử*. Cấm che giấu fallback suy giảm hoặc bước lỗi.
 - **Vòng lặp khép kín có kỷ luật:** `KHẢO SÁT -> PHÂN TÍCH & PHẢN TƯ 3 BẬC -> THIẾT KẾ -> THỰC THI -> KIỂM CHỨNG -> ĐỐI SOÁT -> HOÀN THIỆN`. Tự chủ truy xét tận gốc lỗi biên dịch/liên kết/runtime từ log thực tế; chỉ hỏi khi yêu cầu đa nghĩa hoặc chạm ranh giới đỏ không thể hoàn tác.
+- **Giao thức Hai Pha (`Planner -> Executor`):** Trong Plan Mode, đọc kiểm tra schema/offset/symbol thực tế trước khi chốt kế hoạch tự chứa (tệp, chữ ký, căn chỉnh stack, `Re-plan if:`); ở pha thực thi, bám kế hoạch và bàn giao lại ngay khi giả định sai hoặc thất bại 2 lần.
 
 ## 3. Giao thức Bộ nhớ Dự án (`MEMORY.md`) — Tối ưu Thông tin & Ngữ cảnh
 
-- **Tách biệt Quy tắc và Tri thức Dự án:** Giữ `~/.gemini/AGENTS.md` trung lập, tái sử dụng cho mọi dự án (`<= 24.000` byte để không vượt ngưỡng per-file của Antigravity). Toàn bộ tri thức đặc thù của dự án hiện tại (kiến trúc, tệp lõi, lệnh build/test/deploy, hợp đồng kỹ thuật, quyết định, bẫy đã gặp) lưu cô đọng tại `./MEMORY.md` theo mẫu trong `MEMORY_TEMPLATE.md`.
+- **Tách biệt Quy tắc và Tri thức Dự án:** Giữ `~/.gemini/AGENTS.md` trung lập (`<= 24.000` byte). Tri thức đặc thù dự án (kiến trúc, tệp lõi, lệnh build/test/deploy, hợp đồng, quyết định, bẫy) lưu cô đọng tại `./MEMORY.md` theo `MEMORY_TEMPLATE.md`.
 - **Vòng đời bắt buộc:**
-  - *Đầu phiên (`KHẢO SÁT`):* Nếu gốc dự án có `MEMORY.md`, đọc `MEMORY.md` đầu tiên để nắm khung dự án trước khi quét diện rộng. Nếu dự án chưa có `MEMORY.md` và có phạm vi từ 2 tệp trở lên hoặc phát triển lặp lại, chủ động đề xuất/khởi tạo `MEMORY.md` chuẩn hóa sau khi khảo sát thực tế.
-  - *Trong và cuối phiên (`ĐỐI SOÁT`):* Cập nhật **tại chỗ (in-place)** khi thay đổi kiến trúc, tệp lõi, lệnh build/test/deploy, hợp đồng kỹ thuật hoặc phát hiện nguyên nhân gốc/bẫy mới; thay thế thông tin lỗi thời thay vì nối thành nhật ký theo ngày.
+  - *Đầu phiên (`KHẢO SÁT`):* Có `MEMORY.md` thì đọc đầu tiên; chưa có và dự án `>= 2` tệp thì khởi tạo sau khảo sát.
+  - *Trong/cuối phiên (`ĐỐI SOÁT`):* Cập nhật **tại chỗ** khi đổi kiến trúc, tệp lõi, lệnh, hợp đồng hoặc bẫy mới; thay thế mục cũ thay vì nối nhật ký.
 - **Cấu trúc chuẩn 6 mục (`<= 6.000` byte, lý tưởng `2.000–4.500` byte, không dùng YAML frontmatter trong `./MEMORY.md`):**
   1. `Tổng quan & Mục tiêu`
   2. `Cấu trúc & Tệp Lõi`
@@ -109,6 +110,10 @@ Cấm nhãn sinh tự động, chú thích văn phong trợ lý ảo, thẻ ẩn
 - **ELF Loader & Relocation:** Khi thao tác `mmap`, `mprotect`, `dlopen`, `dlsym` và bảng relocation động, kiểm tra null, phạm vi vùng ánh xạ và căn chỉnh địa chỉ; khôi phục bảo vệ trang W^X sau khi vá xong khi khả dụng; thu hồi đầy đủ handle, vùng ánh xạ và mutex khi đóng.
 - **`.so` & Vòng đời JNI/Java:** Giữ `-fvisibility=hidden`, version script và căn chỉnh trang 16 KB (`-Wl,-z,max-page-size=16384`) cho `.so` Android; cân bằng Attach/Detach luồng JNI và dọn local/global reference; nếu có Java UI/overlay đi kèm, dùng `WeakReference`, gắn/gỡ View quyết định theo vòng đời `Activity` và hiển thị văn bản thuần túy không icon/emoji.
 
+### 5.5 Chuẩn `x86_64` Dual-ABI (Linux ELF64 & Windows PE64)
+- **Căn chỉnh stack & frame lớn:** Mọi hàm phải bảo toàn `(8 + pushes*8 + frame) % 16 == 0` trước `call`; frame `>= 4096` byte trên Windows bắt buộc probe từng bước `<= 3584` byte (`ALLOC_STACK`) tránh vượt guard page.
+- **Ranh giới thanh ghi & kiểu:** Không giữ dữ liệu sống qua `call` trong thanh ghi volatile (`rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r8–r11`); cấp phát shadow space `32` byte trên Win64; tách biệt hoàn toàn UCRT `fd` và Winsock `SOCKET` (`closesocket_fd`), và dùng `lstat` / `FILE_ATTRIBUTE_REPARSE_POINT` khi xóa cây thư mục.
+
 ## 6. Chuẩn Thao tác Android ADB, Shizuku & `/sdcard`
 
 - **Kênh đặc quyền & định danh thiết bị:** Ưu tiên Shizuku `rish` (kiểm `rish -c "id"`), dự phòng `adb`; khi >= 2 thiết bị hoặc emulator kết nối đồng thời, bắt buộc chỉ định rõ `adb -s <serial>` (cấm gọi `adb` trần mơ hồ).
@@ -121,10 +126,10 @@ Cấm nhãn sinh tự động, chú thích văn phong trợ lý ảo, thẻ ẩn
 - **Chống vòng lặp poll tác vụ nền (Reactive Wait):** Với lệnh chạy dài (biên dịch, phân tích, tải lớn, decompile), đặt `NotificationTimeoutSeconds` hoặc dùng `schedule`/kết thúc lượt để hệ thống tự báo khi hoàn tất; cấm lặp `sleep` + `tail`/`ps`/`ls` liên tục gây phình ngữ cảnh và lãng phí lượt gọi model.
 - **Kiến trúc Đa tác nhân & Phối hợp:**
   - Không gọi subagent cho tác vụ chỉ cần 1–3 thao tác đọc/kiểm tra trực tiếp.
-  - Trên **Antigravity (`agy`)**: tận dụng Root Rules tại `~/.gemini/AGENTS.md` + `~/.gemini/config/rules/`, Orchestrator gốc (`planner` + `executor`), `invoke_subagent` (`research` cho khảo sát rộng, `self` cho nhánh độc lập) và `agy` thuần NASM `x86_64` đa nhà cung cấp (`google` mặc định OAuth, `vilao` cùng các nhà cung cấp thêm mới qua `agy provider add`, kiểm chứng đồng bộ bằng `MODELS_COUNT` trong `agy provider key-status`).
+  - Trên **Antigravity (`agy`)**: tận dụng Root Rules tại `~/.gemini/AGENTS.md` + `~/.gemini/config/rules/`, Orchestrator gốc (`planner` + `executor`), `invoke_subagent` (`research` cho khảo sát rộng, `self` cho nhánh độc lập), hook đa sự kiện thuần NASM (`SessionStart` nạp `MEMORY.md`, `PreInvocation` `CHECKPOINT`-aware + ngưỡng thích ứng `AGY_ACTIVE_SETTINGS`, `PreToolUse` chặn Red-Line Tầng 0) và `agy` thuần NASM `x86_64` đa nhà cung cấp (`google` mặc định OAuth, `vilao` cùng các nhà cung cấp thêm mới qua `agy provider add`, kiểm chứng đồng bộ bằng `MODELS_COUNT` trong `agy provider key-status`).
   - Luôn loại trừ thư mục nặng/hệ thống (`.build-runtime`, `.cache`, `builtin`, `Android/obb`, tệp nhị phân).
-- **Tự kiểm tra & Khởi tạo nếu chưa có (Bootstrap):** Khi người dùng gửi link `https://github.com/ngdtin979/ngdtin979-rule` hoặc khi môi trường thiếu `~/.gemini/AGENTS.md`, `~/.gemini/config/skills/agy-provider/SKILL.md`, `~/.gemini/config/skills/auto-compact/SKILL.md`, `~/.gemini/config/hooks.json`, `~/.gemini/config/hooks/auto_compact_guard` hay `~/.local/bin/agy` (`%USERPROFILE%\.local\bin\agy.exe` trên Windows), chủ động đọc `~/.config/ngdtin979-rule/BOOTSTRAP.md` để cài đặt thẳng Root Rules, các global skill (`/agy-provider`, `/auto-compact`), hook nén ngữ cảnh và binary `agy` đa nhà cung cấp (không dừng hỏi key; tự nạp nếu đã có hoặc hướng dẫn dùng `/agy-provider` / `agy provider set-key <id>`), rồi kiểm chứng thực tế.
-- **Nén Ngữ cảnh (`/auto-compact` & `/compact`):** Cập nhật `MEMORY.md` tại chỗ trước khi kết thúc lượt; khi chỉ báo `ctx %` cao hoặc hook `[auto-compact]` nhắc theo ngưỡng, kích hoạt luồng skill `/auto-compact` (nén hội thoại nhàn rỗi bằng `agy conversations compact --yes` khi phù hợp và gợi ý sẵn một dòng `/compact <tóm tắt trọng tâm>` để người dùng chạy trực tiếp).
+- **Tự kiểm tra & Khởi tạo (Bootstrap):** Khi nhận link `https://github.com/ngdtin979/ngdtin979-rule` hoặc thiếu `~/.gemini/AGENTS.md`, skills, `hooks.json`, `auto_compact_guard` hay `~/.local/bin/agy` (`agy.exe` trên Windows), đọc `~/.config/ngdtin979-rule/BOOTSTRAP.md` để cài đặt thẳng (không dừng hỏi key; tự nạp nếu có hoặc hướng dẫn `/agy-provider` / `agy provider set-key <id>`), rồi kiểm chứng thực tế.
+- **Nén Ngữ cảnh (`/auto-compact` & `/compact`):** Cập nhật `./MEMORY.md` trước khi kết thúc lượt; khi `ctx %` cao hoặc `[auto-compact]` nhắc, dùng `/auto-compact` (`agy conversations compact --yes` cho phiên nhàn rỗi và gợi ý `/compact <trọng tâm>`).
 
 ## 8. Ranh giới Đỏ An toàn, Khả năng Hoàn tác & Vệ sinh Bí mật
 

@@ -31,6 +31,8 @@ extern gemini_to_openai_request
 extern strip_openai_cache_control
 extern next_lower_reasoning_effort
 extern cstr_starts_with
+extern check_redline_command
+extern glob_match_case
 global _start
 global main
 section .rodata
@@ -78,6 +80,29 @@ n_mod: db "build_custom_model_entry", 0
 n_cl1: db "gemini_to_openai_claude_cache_and_effort", 0
 n_cl2: db "strip_openai_cache_control", 0
 n_eff: db "next_lower_reasoning_effort", 0
+n_red: db "hook_redline_guard", 0
+n_sur: db "surrogate_utf16", 0
+n_glb: db "glob_match_case", 0
+n_s64: db "sub64k_context", 0
+s_red_b1: db "rm -rf /", 0
+s_red_b2: db "sudo rm -rf --no-preserve-root /*", 0
+s_red_b3: db "cd /tmp && rm -fr ~", 0
+s_red_b4: db "adb -s emulator-5554 shell rm -rf /sdcard/*", 0
+s_red_b5: db "rish -c ", 34, "pm uninstall moe.shizuku.privileged.api", 34, 0
+s_red_b6: db "dd if=/dev/zero of=/dev/sda", 0
+s_red_b7: db "mkfs.ext4 /dev/nvme0n1p1", 0
+s_red_a1: db "rm -rf build build-win64 bin", 0
+s_red_a2: db "rm -rf /tmp/ngdtin979-test", 0
+s_red_a3: db "grep -rn ", 34, "rm -rf /sdcard/*", 34, " AGENTS.md", 0
+s_red_a4: db "git commit -m ", 34, "block rm -rf / and pm uninstall moe.shizuku.privileged.api", 34, 0
+s_red_a5: db "adb -s emulator-5554 shell pm list packages moe.shizuku.privileged.api", 0
+s_sur_json: db "{", 34, "a", 34, ":", 34, "\uD83D\uDE80", 34, ",", 34, "b", 34, ":", 34, "\uD800x", 34, "}", 0
+s_k_a: db "a", 0
+s_k_b: db "b", 0
+s_glob_pat: db "*deepseek*flash*", 0
+s_glob_bad: db "openai/gpt-4o", 0
+s_k_ctx_len: db "context_length", 0
+s_k_maxTok: db "maxTokens", 0
 section .text
 %ifdef WIN64
 _start:
@@ -448,6 +473,183 @@ mov ebx, 1
 .t6_rep:
 mov edi, ebx
 lea rsi, [rel n_eff]
+call report_chk
+test eax, eax
+jnz .t7
+inc r12d
+.t7:
+; 7) hook_redline_guard
+xor ebx, ebx
+lea rdi, [rel s_red_b1]
+call check_redline_command
+test rax, rax
+jz .t7_rep
+lea rdi, [rel s_red_b2]
+call check_redline_command
+test rax, rax
+jz .t7_rep
+lea rdi, [rel s_red_b3]
+call check_redline_command
+test rax, rax
+jz .t7_rep
+lea rdi, [rel s_red_b4]
+call check_redline_command
+test rax, rax
+jz .t7_rep
+lea rdi, [rel s_red_b5]
+call check_redline_command
+test rax, rax
+jz .t7_rep
+lea rdi, [rel s_red_b6]
+call check_redline_command
+test rax, rax
+jz .t7_rep
+lea rdi, [rel s_red_b7]
+call check_redline_command
+test rax, rax
+jz .t7_rep
+lea rdi, [rel s_red_a1]
+call check_redline_command
+test rax, rax
+jnz .t7_rep
+lea rdi, [rel s_red_a2]
+call check_redline_command
+test rax, rax
+jnz .t7_rep
+lea rdi, [rel s_red_a3]
+call check_redline_command
+test rax, rax
+jnz .t7_rep
+lea rdi, [rel s_red_a4]
+call check_redline_command
+test rax, rax
+jnz .t7_rep
+lea rdi, [rel s_red_a5]
+call check_redline_command
+test rax, rax
+jnz .t7_rep
+mov ebx, 1
+.t7_rep:
+mov edi, ebx
+lea rsi, [rel n_red]
+call report_chk
+test eax, eax
+jnz .t8
+inc r12d
+.t8:
+; 8) surrogate_glob_sub64k_and_tool_ids
+xor ebx, ebx
+lea rdi, [rel s_sur_json]
+mov r13, rdi
+xor edx, edx
+.sur_len:
+cmp byte [r13+rdx], 0
+je .sur_parse
+inc rdx
+jmp .sur_len
+.sur_parse:
+lea rdi, [rsp+32]
+mov rsi, r13
+call json_parse
+test rax, rax
+jz .t8_rep
+mov r13, rax
+mov rdi, r13
+lea rsi, [rel s_k_a]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov r14, rax
+cmp byte [r14], 0xF0
+jne .t8_rep
+cmp byte [r14+1], 0x9F
+jne .t8_rep
+cmp byte [r14+2], 0x9A
+jne .t8_rep
+cmp byte [r14+3], 0x80
+jne .t8_rep
+cmp byte [r14+4], 0
+jne .t8_rep
+mov rdi, r13
+lea rsi, [rel s_k_b]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov r14, rax
+cmp byte [r14], 0xEF
+jne .t8_rep
+cmp byte [r14+1], 0xBF
+jne .t8_rep
+cmp byte [r14+2], 0xBD
+jne .t8_rep
+cmp byte [r14+3], 'x'
+jne .t8_rep
+cmp byte [r14+4], 0
+jne .t8_rep
+mov ebx, 1
+.t8_rep:
+mov edi, ebx
+lea rsi, [rel n_sur]
+call report_chk
+test eax, eax
+jnz .t9
+inc r12d
+.t9:
+; 9) glob_match_case
+xor ebx, ebx
+lea rdi, [rel s_glob_pat]
+lea rsi, [rel s_deep]
+call glob_match_case
+cmp eax, 1
+jne .t9_rep
+lea rdi, [rel s_glob_pat]
+lea rsi, [rel s_glob_bad]
+call glob_match_case
+test eax, eax
+jnz .t9_rep
+mov ebx, 1
+.t9_rep:
+mov edi, ebx
+lea rsi, [rel n_glb]
+call report_chk
+test eax, eax
+jnz .t10
+inc r12d
+.t10:
+; 10) sub64k_context
+xor ebx, ebx
+lea rdi, [rsp+32]
+call json_new_obj
+mov r13, rax
+lea rdi, [rsp+32]
+mov rsi, r13
+lea rdx, [rel k_id]
+lea rcx, [rel s_deep]
+call json_obj_set_str
+lea rdi, [rsp+32]
+mov rsi, r13
+lea rdx, [rel k_ctx]
+mov ecx, 32768
+call json_obj_set_int
+lea rdi, [rel s_max_lc]
+call resolve_thinking_level_for_custom_model
+mov r8, rax
+lea r9, [rsp+392]
+lea rdi, [rsp+32]
+mov rsi, r13
+mov rdx, MAX_CONTEXT_DEFAULT
+mov rcx, MAX_OUTPUT_DEFAULT
+call build_custom_model_entry
+test rax, rax
+jz .t10_rep
+mov rdi, rax
+lea rsi, [rel s_k_maxTok]
+xor edx, edx
+call json_obj_get_int
+cmp rax, 32768
+jne .t10_rep
+mov ebx, 1
+.t10_rep:
+mov edi, ebx
+lea rsi, [rel n_s64]
 call report_chk
 test eax, eax
 jnz .done

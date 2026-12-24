@@ -34,7 +34,8 @@ Use this skill to keep Antigravity sessions lean without losing project state or
      agy -c -p "/compact Keep <focus summary>"
      ```
 
-4. **Verify Global Auto-Compact Guard**:
-   - Confirm `~/.gemini/config/hooks.json` and the multi-call ASM hook `~/.gemini/config/hooks/auto_compact_guard` exist (on Windows: `%USERPROFILE%\.gemini\config\hooks.json` and `%USERPROFILE%\.gemini\config\hooks\auto_compact_guard.exe`).
+4. **Verify Global Governance & Auto-Compact Guard**:
+   - Confirm `~/.gemini/config/hooks.json` (`SessionStart`, `PreInvocation`, `PreToolUse`) and the multi-call ASM hook `~/.gemini/config/hooks/auto_compact_guard` exist (on Windows: `%USERPROFILE%\.gemini\config\hooks.json` and `%USERPROFILE%\.gemini\config\hooks\auto_compact_guard.exe`).
    - Confirm `~/.gemini/antigravity-cli/settings.json` contains `"usageIndicators": ["context"]` so `ctx %` stays visible.
+   - Note: `PreInvocation` automatically resets stale state on `/compact` `CHECKPOINT` records and adapts its threshold to `AGY_ACTIVE_SETTINGS` (`maxTokens * 65%`, capped at `400K`).
    - If any file is missing, run the global installation steps from `~/.config/ngdtin979-rule/BOOTSTRAP.md`.

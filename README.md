@@ -42,6 +42,7 @@ Bộ quy tắc kỹ thuật toàn cục (Root Rules) và toolchain đa nhà cung
   - `agy provider list` — xem danh sách nhà cung cấp, trạng thái key, proxy và `MODELS_COUNT`
   - `agy provider add <id> --upstream <https://api.example.com/v1>` — thêm nhà cung cấp mới
   - `agy provider set-key <id>` / `agy provider sync <id>` / `agy provider key-status <id>`
+  - `agy provider doctor <id>` / `agy provider test <id>` / `agy provider proxy status <id>` / `agy provider version`
   - `agy provider default <id>` — đổi nhà cung cấp mặc định
 
 Tài liệu & tạo API key Vilao AI: `https://vilao.ai/vi/docs/quickstart` (Base URL: `https://api.vilao.ai/v1`).
@@ -59,6 +60,6 @@ Tài liệu & tạo API key Vilao AI: `https://vilao.ai/vi/docs/quickstart` (Bas
 | `MEMORY_TEMPLATE.md` | Mẫu chuẩn 6 mục cho tệp `./MEMORY.md` ở thư mục gốc dự án |
 | `MEMORY.md` | Tri thức hiện hành của dự án `ngdtin979-rule` |
 | `skills/` & `agents/` | Global Skills (`/agy-provider`, `/auto-compact`, `/team`) và Custom Subagents (`team-worker`, `team-critic`, `team-auditor`) |
-| `hooks/hooks.json` | Cấu hình Hook `PreInvocation` trỏ thẳng multi-call binary `auto_compact_guard` |
+| `hooks/hooks.json` | Cấu hình Hook đa sự kiện (`SessionStart`, `PreInvocation`, `PreToolUse`) trỏ tới multi-call binary `auto_compact_guard` |
 | `tests/` | Bộ test thuần ASM + shell (`test_unit.asm`, `stub_upstream.asm`, `stub_native_agy.asm`, `pty_run.asm`, `test_bootstrap.sh`, `test_win64.sh`) |
 | `.github/workflows/bootstrap-guards.yml` | GitHub Actions matrix build + test + upload binary `agy-linux-x86_64` và `agy-windows-x86_64` |

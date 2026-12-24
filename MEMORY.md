@@ -31,4 +31,4 @@
 - Ngưỡng hook `400K` token + cooldown `24` bước bảo toàn prefix prompt cache cho model `512K`–`1M`.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
-- Cập nhật v3.2.0: `SCHEMA_VERSION 12`, `Elf64_Nhdr` chuẩn cho `.note.agy`, sửa `CURL_LOCK_DATA_*`, `CURLOPT_LOW_SPEED_TIME` cho SSE dài hạn, `write_text_atomic` collision-free + `lstat`/`FILE_ATTRIBUTE_REPARSE_POINT`, sửa `pending_ids` `{id, name}` + `USAGE_METADATA` fallback, `build_settings_payload` bảo toàn `mcpServers`, `remove` tự dừng proxy, cùng `agy provider version|proxy|doctor|test`.
+- Cập nhật v3.3.0: nâng cấp `AGENTS.md` (toán tử Phản tư Bậc 3, giao thức `Planner -> Executor`, chuẩn Dual-ABI `x86_64`), `hooks/hooks.json` (lệnh dual-shell `sh -c`/`cmd /c` cho 3 sự kiện `SessionStart`, `PreInvocation`, `PreToolUse`), và `src/hook_compact.asm` (`SessionStart` nạp `MEMORY.md`, `PreInvocation` nhận biết `CHECKPOINT` + ngưỡng thích ứng qua `AGY_ACTIVE_SETTINGS` từ `cli.asm`, `PreToolUse` chặn Red-Line Tầng 0), đồng bộ tài liệu + `tests/` (`10/10` unit tests + E2E Linux/Windows).

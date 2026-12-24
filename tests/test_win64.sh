@@ -103,6 +103,12 @@ else
   fail "failed to install agy.exe or auto_compact_guard.exe"
 fi
 echo "--- provider commands work with no native agy.exe present ---"
+VER_WRAP=$("${HOME}/.local/bin/agy.exe" provider version 2>&1 | tr -d '\r' || true)
+if printf '%s' "${VER_WRAP}" | grep -F "AGY_WRAPPER_VERSION: 3.3.0" >/dev/null; then
+  pass "agy.exe provider version reports 3.3.0"
+else
+  fail "agy.exe provider version failed: ${VER_WRAP}"
+fi
 HELP_OUTPUT=$("${HOME}/.local/bin/agy.exe" provider help 2>&1 | tr -d '\r' || true)
 if printf '%s\n' "${HELP_OUTPUT}" | grep -F "Usage: agy" >/dev/null; then
   pass "agy.exe provider help prints usage banner without native agy.exe"
@@ -331,30 +337,62 @@ if ! curl -sS --max-time 2 "http://127.0.0.1:${OR_PORT}/health" >/dev/null 2>&1;
 else
   fail "agy.exe provider remove left openrouter proxy running"
 fi
-echo "--- auto-compact hook multi-call exe test on Windows ---"
+echo "--- 3-event governance hook multi-call exe + cmd.exe /c test on Windows ---"
 HOOK_BIN="${HOME}/.gemini/config/hooks/auto_compact_guard.exe"
+HOOK_CMD='cd hooks && (agy __hook-compact || ./auto_compact_guard || auto_compact_guard)'
+WS_DIR="${HOME}/ws-hook-test"
+WS_DIR_WIN="${WIN_HOME}/ws-hook-test"
+mkdir -p "${WS_DIR}"
+SESS_NO_MEM=$(cd "${HOME}/.gemini/config" && printf '{"hookEventName":"SessionStart","conversationId":"conv-test-1","cwd":"%s"}' "${WS_DIR_WIN}" | cmd.exe //c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
+printf '# Project Memory\n- verified\n' > "${WS_DIR}/MEMORY.md"
+SESS_MEM=$(cd "${HOME}/.gemini/config" && printf '{"hookEventName":"SessionStart","conversationId":"conv-test-1","cwd":"%s"}' "${WS_DIR_WIN}" | cmd.exe //c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
+PTU_ALLOW=$(cd "${HOME}/.gemini/config" && printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"rm -rf build && grep \"rm -rf /\" README.md"}}}' | cmd.exe //c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
+PTU_DENY=$(cd "${HOME}/.gemini/config" && printf '{"hookEventName":"PreToolUse","toolCall":{"id":"t2","name":"run_command","args":{"CommandLine":"adb shell rm -rf /sdcard/*"}}}' | cmd.exe //c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
+PTU_DENY2=$(printf '{"hookEventName":"PreToolUse","toolCall":{"id":"t3","name":"run_command","args":{"CommandLine":"rm -rf /"}}}' | AGY_HOOK_REDLINE_GUARD=1 "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
+PTU_BYPASS=$(printf '{"hookEventName":"PreToolUse","toolCall":{"id":"t4","name":"run_command","args":{"CommandLine":"rm -rf /"}}}' | AGY_HOOK_REDLINE_GUARD=0 "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
+if [ "${SESS_NO_MEM}" = "{}" ] && \
+   printf '%s' "${SESS_MEM}" | grep -F '"injectSteps"' >/dev/null && \
+   printf '%s' "${SESS_MEM}" | grep -F '[project-memory]' >/dev/null && \
+   ! printf '%s' "${SESS_MEM}" | grep -F 'terminationBehavior' >/dev/null && \
+   [ "${PTU_ALLOW}" = '{"decision":"allow"}' ] && \
+   printf '%s' "${PTU_DENY}" | grep -F '"decision":"deny"' >/dev/null && \
+   printf '%s' "${PTU_DENY2}" | grep -F '"decision":"deny"' >/dev/null && \
+   [ "${PTU_BYPASS}" = '{"decision":"allow"}' ]; then
+  pass "SessionStart and PreToolUse verified through Windows cmd.exe /c"
+else
+  fail "Windows cmd.exe /c hook failed: nomem=${SESS_NO_MEM} mem=${SESS_MEM} allow=${PTU_ALLOW} deny=${PTU_DENY}"
+fi
 CONV_DIR="${HOME}/.gemini/antigravity-cli/conversations/conv-test-1"
 ART_DIR="${HOME}/.gemini/antigravity-cli/brain/conv-test-1"
 TRANSCRIPT_WIN="${WIN_HOME}/.gemini/antigravity-cli/conversations/conv-test-1/transcript.jsonl"
 ART_DIR_WIN="${WIN_HOME}/.gemini/antigravity-cli/brain/conv-test-1"
 mkdir -p "${CONV_DIR}" "${ART_DIR}/scratch"
 TRANSCRIPT="${CONV_DIR}/transcript.jsonl"
-printf '%s\n' '{"type":"PLANNER_RESPONSE","step_index":10,"input_tokens":150000,"cache_read_tokens":0}' > "${TRANSCRIPT}"
-HOOK_LOW=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":10,"transcriptPath":"%s","artifactDirectoryPath":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" | "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
-HOOK_OV=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":10,"transcriptPath":"%s","artifactDirectoryPath":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" | AGY_AUTO_COMPACT_THRESHOLD=120000 "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
+ADAPT_SET="${HOME}/adaptive_settings.json"
+ADAPT_SET_WIN="${WIN_HOME}/adaptive_settings.json"
+printf '{"model":"gemini-api://opc/small-128k","customModelsConfig":{"customModels":{"opc/small-128k":{"maxTokens":128000}}}}' > "${ADAPT_SET}"
+printf '%s\n' '{"type":"PLANNER_RESPONSE","step_index":10,"model":"opc/small-128k","input_tokens":150000,"cache_read_tokens":0}' > "${TRANSCRIPT}"
+HOOK_LOW=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":10,"transcriptPath":"%s","artifactDirectoryPath":"%s","cwd":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" "${WS_DIR_WIN}" | "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
+HOOK_ADAPT=$(printf '{"conversationId":"conv-adapt-1","invocationNum":0,"initialNumSteps":10,"transcriptPath":"%s","artifactDirectoryPath":"%s","cwd":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" "${WS_DIR_WIN}" | AGY_ACTIVE_SETTINGS="${ADAPT_SET_WIN}" "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
+HOOK_OV=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":10,"transcriptPath":"%s","artifactDirectoryPath":"%s","cwd":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" "${WS_DIR_WIN}" | AGY_AUTO_COMPACT_THRESHOLD=120000 "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
 printf '%s\n' '{"type":"PLANNER_RESPONSE","step_index":11,"input_tokens":450000,"cache_read_tokens":0}' >> "${TRANSCRIPT}"
-HOOK_HI1=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":40,"transcriptPath":"%s","artifactDirectoryPath":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" 2>/dev/null | "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
-HOOK_HI2=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":41,"transcriptPath":"%s","artifactDirectoryPath":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" 2>/dev/null | "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
+HOOK_HI1=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":40,"transcriptPath":"%s","artifactDirectoryPath":"%s","cwd":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" "${WS_DIR_WIN}" 2>/dev/null | "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
+HOOK_HI2=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":41,"transcriptPath":"%s","artifactDirectoryPath":"%s","cwd":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" "${WS_DIR_WIN}" 2>/dev/null | "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
 printf '%s\n' '{"type":"PLANNER_RESPONSE","step_index":12,"input_tokens":null,"cache_read_tokens":null}' >> "${TRANSCRIPT}"
-HOOK_NULL=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":42,"transcriptPath":"%s","artifactDirectoryPath":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" 2>/dev/null | "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
+HOOK_NULL=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":42,"transcriptPath":"%s","artifactDirectoryPath":"%s","cwd":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" "${WS_DIR_WIN}" 2>/dev/null | "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
+printf '%s\n' '{"type":"CHECKPOINT","step_index":13,"input_tokens":450000,"output_tokens":3200}' >> "${TRANSCRIPT}"
+HOOK_CKPT=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":70,"transcriptPath":"%s","artifactDirectoryPath":"%s","cwd":"%s"}' "${TRANSCRIPT_WIN}" "${ART_DIR_WIN}" "${WS_DIR_WIN}" 2>/dev/null | "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
 if [ "${HOOK_LOW}" = "{}" ] && \
+   printf '%s' "${HOOK_ADAPT}" | grep -F '"injectSteps"' >/dev/null && \
+   printf '%s' "${HOOK_ADAPT}" | grep -F '/128k tokens' >/dev/null && \
    printf '%s' "${HOOK_OV}" | grep -F '"injectSteps"' >/dev/null && \
    printf '%s' "${HOOK_HI1}" | grep -F '"injectSteps"' >/dev/null && \
    [ "${HOOK_HI2}" = "{}" ] && \
-   [ "${HOOK_NULL}" = "{}" ]; then
-  pass "auto_compact_guard.exe ASM hook handles 400K threshold, env override, and step cooldown"
+   [ "${HOOK_NULL}" = "{}" ] && \
+   [ "${HOOK_CKPT}" = "{}" ]; then
+  pass "auto_compact_guard.exe handles adaptive threshold, 400K threshold, cooldown, null tokens, and CHECKPOINT reset"
 else
-  fail "hook check failed: low=${HOOK_LOW} ov=${HOOK_OV} hi1=${HOOK_HI1} hi2=${HOOK_HI2}"
+  fail "hook check failed: low=${HOOK_LOW} adapt=${HOOK_ADAPT} ov=${HOOK_OV} hi1=${HOOK_HI1} hi2=${HOOK_HI2} ckpt=${HOOK_CKPT}"
 fi
 echo "--- result ---"
 if [ "${FAILURES}" -eq 0 ]; then
