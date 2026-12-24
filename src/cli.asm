@@ -69,6 +69,7 @@ extern cstr_contains_ci
 extern cstr_trim_inplace
 extern cstr_lower_inplace
 extern parse_i64_strict
+extern get_monotonic_ms
 extern path_join
 extern mkdir_p
 extern is_regular_file
@@ -334,8 +335,24 @@ s_fmt_version: db "AGY_WRAPPER_VERSION: 3.2.0", 10, "SCHEMA_VERSION: %d", 10, "P
 s_fmt_version: db "AGY_WRAPPER_VERSION: 3.2.0", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: linux-x86_64", 10, "NATIVE_BIN: %s", 10, 0
 %endif
 s_fmt_doctor_ok: db "DOCTOR_STATUS: OK", 10, 0
+s_fmt_doctor_fail: db "DOCTOR_STATUS: FAIL", 10, 0
+s_fmt_doc_nat: db "NATIVE_BIN: %s", 10, 0
+s_fmt_doc_ks_ok: db "KEY_STATUS: configured", 10, 0
+s_fmt_doc_ks_miss: db "KEY_STATUS: missing", 10, 0
+s_fmt_doc_mc: db "MODELS_COUNT: %ld", 10, 0
+s_fmt_doc_probe: db "UPSTREAM_PROBE: HTTP %ld (%ld ms)", 10, 0
 s_fmt_test_pass: db "TEST_STATUS: PASS", 10, 0
 s_fmt_test_fail: db "TEST_STATUS: FAIL", 10, 0
+s_fmt_test_http: db "HTTP_STATUS: %ld", 10, "LATENCY_MS: %ld", 10, 0
+s_test_body: db "{", 34, "contents", 34, ":[{", 34, "role", 34, ":", 34, "user", 34, ",", 34, "parts", 34, ":[{", 34, "text", 34, ":", 34, "Reply OK", 34, "}]}],", 34, "generationConfig", 34, ":{", 34, "maxOutputTokens", 34, ":16}}", 0
+s_fmt_gen_url: db "http://%s:%ld/v1beta/models/%s:generateContent", 0
+s_hdr_ct_json_c: db "Content-Type: application/json", 0
+s_post_m: db "POST", 0
+s_fmt_auth_c: db "%s: %s%s", 0
+s_fmt_up_url_c: db "%s%s", 0
+s_def_test_mod: db "test-model", 0
+s_flag_m_short: db "-m", 0
+s_flag_m_eq: db "-m=", 0
 s_none_str: db "(none)", 0
 sc_list: db "list", 0
 sc_default: db "default", 0
@@ -1945,7 +1962,13 @@ mov rdi, r15
 lea rsi, [rel s_flag_model]
 call strcmp wrt ..plt
 test eax, eax
+jz .is_m_flag
+mov rdi, r15
+lea rsi, [rel s_flag_m_short]
+call strcmp wrt ..plt
+test eax, eax
 jnz .chk_meq
+.is_m_flag:
 mov dword [rsp+48], 1
 mov r14d, 1
 mov [rbx+r12*8], r15
@@ -1956,11 +1979,20 @@ mov rdi, r15
 lea rsi, [rel s_flag_model_eq]
 call cstr_starts_with
 test eax, eax
+jnz .do_meq
+mov rdi, r15
+lea rsi, [rel s_flag_m_eq]
+call cstr_starts_with
+test eax, eax
 jz .chk_info
+lea rdx, [r15+3]
+jmp .do_meq_val
+.do_meq:
+lea rdx, [r15+8]
+.do_meq_val:
 mov dword [rsp+48], 1
 mov rdi, [rsp]
 mov rsi, [rsp+8]
-lea rdx, [r15+8]
 call resolve_launch_model
 mov rbp, rax
 mov rdi, rbp
@@ -3865,18 +3897,291 @@ add rdx, 8
 call handle_provider_command
 jmp .done
 .cmd_doctor:
+; [4208..4431]=renv(224B), [4432..4503]=ppaths(72B), [4504..4527]=body_sb(24B), [4528]=status, [4536]=ra, [4544]=t0, [4552]=hdr_ptr
+mov rdi, [rsp+80]
+call find_native_agy_bin
+test rax, rax
+jnz .doc_nat_ok
+lea rax, [rel s_none_str]
+.doc_nat_ok:
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_doc_nat]
+mov rdx, rax
+xor eax, eax
+call dprintf wrt ..plt
+cmp r13d, 1
+jl .doc_ok
+mov rax, [rsp+96]
+mov rdx, [rax+8]
+mov rdi, [rsp+64]
+mov rsi, [rsp+72]
+call find_provider_manifest
+test rax, rax
+jnz .doc_found
+mov rax, [rsp+96]
+mov rdx, [rax+8]
+mov edi, STDERR_FD
+lea rsi, [rel s_err_unknown_prov]
+xor eax, eax
+call dprintf wrt ..plt
+mov eax, 1
+jmp .done
+.doc_found:
+mov r14, rax
+lea rdi, [r14+PM_KIND]
+lea rsi, [rel s_native]
+call strcmp wrt ..plt
+test eax, eax
+jz .doc_ok
+mov rdi, [rsp+80]
+mov rsi, r14
+xor edx, edx
+lea rcx, [rsp+4208]
+call resolve_provider_env
+mov rdi, [rsp+80]
+mov rsi, r14
+lea rdx, [rsp+4432]
+call get_provider_paths
+mov rax, [rsp+4208+RENV_API_KEY]
+cmp byte [rax], 0
+jne .doc_has_key
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_doc_ks_miss]
+xor eax, eax
+call dprintf wrt ..plt
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_doctor_fail]
+xor eax, eax
+call dprintf wrt ..plt
+mov eax, 1
+jmp .done
+.doc_has_key:
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_doc_ks_ok]
+xor eax, eax
+call dprintf wrt ..plt
+mov rdi, [rsp+4432+PPATH_SETTINGS]
+call count_configured_models
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_doc_mc]
+mov rdx, rax
+xor eax, eax
+call dprintf wrt ..plt
+; build url = upstream + models_path
+lea r8, [r14+PM_MODELS_PATH]
+cmp byte [r8], 0
+jne .doc_mp_ok
+lea r8, [rel s_def_mod_path]
+.doc_mp_ok:
+lea rdi, [rsp+112]
+mov esi, 2048
+lea rdx, [rel s_fmt_up_url_c]
+mov rcx, [rsp+4208+RENV_UPSTREAM]
+xor eax, eax
+call snprintf wrt ..plt
+; build auth header
+lea rcx, [r14+PM_AUTH_HDR]
+cmp byte [rcx], 0
+jne .doc_ah_ok
+lea rcx, [rel s_def_auth_hdr]
+.doc_ah_ok:
+lea rdi, [rsp+2160]
+mov esi, 2048
+lea rdx, [rel s_fmt_auth_c]
+lea r8, [r14+PM_AUTH_PFX]
+mov r9, [rsp+4208+RENV_API_KEY]
+xor eax, eax
+call snprintf wrt ..plt
+lea rax, [rsp+2160]
+mov [rsp+4552], rax
+lea rdi, [rsp+4504]
+mov esi, 512
+call sb_init
+mov qword [rsp+4528], 0
+mov qword [rsp+4536], 0
+call get_monotonic_ms
+mov [rsp+4544], rax
+lea rax, [rsp+4504]
+push rax
+lea rax, [rsp+4536+8]
+push rax
+lea rax, [rsp+4528+16]
+push rax
+push 15
+lea rdi, [rel s_get_m]
+lea rsi, [rsp+112+32]
+lea rdx, [rsp+4552+32]
+mov ecx, 1
+xor r8d, r8d
+xor r9d, r9d
+call http_request_sync
+add rsp, 32
+mov r15d, eax
+call get_monotonic_ms
+sub rax, [rsp+4544]
+mov r12, rax
+lea rdi, [rsp+4504]
+call sb_free
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_doc_probe]
+mov rdx, [rsp+4528]
+mov rcx, r12
+xor eax, eax
+call dprintf wrt ..plt
+test r15d, r15d
+jnz .doc_fail
+cmp qword [rsp+4528], 400
+jge .doc_fail
+.doc_ok:
 mov edi, STDOUT_FD
 lea rsi, [rel s_fmt_doctor_ok]
 xor eax, eax
 call dprintf wrt ..plt
 xor eax, eax
 jmp .done
+.doc_fail:
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_doctor_fail]
+xor eax, eax
+call dprintf wrt ..plt
+mov eax, 1
+jmp .done
 .cmd_test:
+; [4208..4431]=renv(224B), [4432..4503]=ppaths(72B), [4504..4527]=body_sb(24B), [4528]=status, [4536]=ra, [4544]=t0, [4552]=hdr_ptr, [4560]=port, [4568]=autostarted
+xor rcx, rcx
+cmp r13d, 1
+jl .test_res_prov
+mov rax, [rsp+96]
+mov rcx, [rax+8]
+.test_res_prov:
+mov rdi, [rsp+80]
+mov rsi, [rsp+64]
+mov rdx, [rsp+72]
+xor r8d, r8d
+call resolve_target_api_provider
+test rax, rax
+jnz .test_have_prov
+mov eax, 1
+jmp .done
+.test_have_prov:
+mov r14, rax
+mov rdi, [rsp+80]
+mov rsi, r14
+xor edx, edx
+lea rcx, [rsp+4208]
+call resolve_provider_env
+mov rax, [rsp+4208+RENV_API_KEY]
+cmp byte [rax], 0
+jne .test_has_key
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_test_fail]
+xor eax, eax
+call dprintf wrt ..plt
+mov eax, 1
+jmp .done
+.test_has_key:
+mov rdi, [rsp+4208+RENV_PORT]
+lea rsi, [rsp+4560]
+call parse_i64_strict
+mov r12, [rsp+4560]
+mov qword [rsp+4568], 0
+mov rdi, [rsp+80]
+mov rsi, [rsp+4208+RENV_HOST]
+mov rdx, r12
+xor ecx, ecx
+call fetch_proxy_health
+test rax, rax
+jnz .test_px_up
+mov rdi, [rsp+80]
+mov rsi, r14
+lea rdx, [rsp+4208]
+call start_proxy
+test eax, eax
+jnz .test_started
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_test_fail]
+xor eax, eax
+call dprintf wrt ..plt
+mov eax, 1
+jmp .done
+.test_started:
+mov qword [rsp+4568], 1
+.test_px_up:
+mov r8, [rsp+4208+RENV_DEF_MOD]
+cmp byte [r8], 0
+jne .test_mod_ok
+lea r8, [rel s_def_test_mod]
+.test_mod_ok:
+lea rdi, [rsp+112]
+mov esi, 2048
+lea rdx, [rel s_fmt_gen_url]
+mov rcx, [rsp+4208+RENV_HOST]
+mov r9, r8
+mov r8, r12
+xor eax, eax
+call snprintf wrt ..plt
+lea rax, [rel s_hdr_ct_json_c]
+mov [rsp+4552], rax
+lea rdi, [rsp+4504]
+mov esi, 512
+call sb_init
+mov qword [rsp+4528], 0
+mov qword [rsp+4536], 0
+lea rdi, [rel s_test_body]
+call strlen wrt ..plt
+mov r15, rax
+call get_monotonic_ms
+mov [rsp+4544], rax
+lea rax, [rsp+4504]
+push rax
+lea rax, [rsp+4536+8]
+push rax
+lea rax, [rsp+4528+16]
+push rax
+push 30
+lea rdi, [rel s_post_m]
+lea rsi, [rsp+112+32]
+lea rdx, [rsp+4552+32]
+mov ecx, 1
+lea r8, [rel s_test_body]
+mov r9, r15
+call http_request_sync
+add rsp, 32
+mov r15d, eax
+call get_monotonic_ms
+sub rax, [rsp+4544]
+mov r12, rax
+lea rdi, [rsp+4504]
+call sb_free
+cmp qword [rsp+4568], 0
+je .test_rep
+mov rdi, [rsp+80]
+mov rsi, r14
+lea rdx, [rsp+4208]
+call stop_proxy
+.test_rep:
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_test_http]
+mov rdx, [rsp+4528]
+mov rcx, r12
+xor eax, eax
+call dprintf wrt ..plt
+test r15d, r15d
+jnz .test_fail
+cmp qword [rsp+4528], 200
+jne .test_fail
 mov edi, STDOUT_FD
 lea rsi, [rel s_fmt_test_pass]
 xor eax, eax
 call dprintf wrt ..plt
 xor eax, eax
+jmp .done
+.test_fail:
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_test_fail]
+xor eax, eax
+call dprintf wrt ..plt
+mov eax, 1
 jmp .done
 .cmd_help:
 mov edi, STDOUT_FD

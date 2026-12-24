@@ -1773,14 +1773,13 @@ cmp r13, rbp
 jge .ptok_norm
 add r13, rbp
 .ptok_norm:
-xor ecx, ecx
 mov rdi, r12
 lea rsi, [rel s_k_comp_det]
 call json_obj_get
 test rax, rax
-jz .mk_meta
+jz .no_reas
 cmp qword [rax+JVAL_TYPE], J_OBJ
-jne .mk_meta
+jne .no_reas
 mov rdi, rax
 lea rsi, [rel s_k_reas_tok]
 xor edx, edx
@@ -1794,6 +1793,9 @@ lea rax, [r13+r14]
 cmp rax, r15
 jne .mk_meta
 sub r14, rcx
+jmp .mk_meta
+.no_reas:
+xor ecx, ecx
 .mk_meta:
 push rcx
 sub rsp, 8
@@ -2621,22 +2623,34 @@ cmp qword [rdi+JVAL_TYPE], J_OBJ
 jne .fpn_next
 lea rsi, [rel s_k_name]
 lea rdx, [rel s_empty]
+push rcx
+push r8
 push r9
 push r10
 push r11
+sub rsp, 8
 call json_obj_get_str
+add rsp, 8
 pop r11
 pop r10
 pop r9
+pop r8
+pop rcx
 mov rdi, rax
 mov rsi, r9
+push rcx
+push r8
 push r9
 push r10
 push r11
+sub rsp, 8
 call strcmp wrt ..plt
+add rsp, 8
 pop r11
 pop r10
 pop r9
+pop r8
+pop rcx
 test eax, eax
 jz .unlink_pid_node
 .fpn_next:

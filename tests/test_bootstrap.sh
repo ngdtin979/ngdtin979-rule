@@ -349,6 +349,7 @@ SSE_R2=$(sed -n '2p' "${REQ_LOG}")
 SSE_R3=$(sed -n '3p' "${REQ_LOG}")
 if printf '%s' "${SSE_RESP}" | grep -F 'data: ' >/dev/null && \
    printf '%s' "${SSE_RESP}" | grep -F '"text":"ok"' >/dev/null && \
+   printf '%s' "${SSE_RESP}" | grep -F '"usageMetadata"' >/dev/null && \
    [ "${SSE_LINES}" -eq 3 ] && \
    printf '%s' "${SSE_R1}" | grep -F '"stream_options"' >/dev/null && \
    ! printf '%s' "${SSE_R2}" | grep -F '"stream_options"' >/dev/null && \
@@ -376,6 +377,18 @@ if printf '%s' "${FO_RESP}" | grep -F 'HTTP_STATUS:200' >/dev/null && \
 else
   fail "proxy failover/health/stats/models failed: fo=${FO_RESP} stats=${STATS_JSON} health=${HEALTH_JSON} models=${MODELS_JSON}"
 fi
+DOC_OUT=$("${HOME}/.local/bin/agy" provider doctor openrouter 2>&1)
+TEST_OUT=$("${HOME}/.local/bin/agy" provider test openrouter 2>&1)
+if printf '%s' "${DOC_OUT}" | grep -F "UPSTREAM_PROBE: HTTP 200" >/dev/null && \
+   printf '%s' "${DOC_OUT}" | grep -F "DOCTOR_STATUS: OK" >/dev/null && \
+   ! "${HOME}/.local/bin/agy" provider doctor nonexistent-id >/dev/null 2>&1 && \
+   printf '%s' "${TEST_OUT}" | grep -F "HTTP_STATUS: 200" >/dev/null && \
+   printf '%s' "${TEST_OUT}" | grep -F "TEST_STATUS: PASS" >/dev/null; then
+  pass "agy provider doctor and test verified live against stub_upstream"
+else
+  fail "doctor/test failed: doc=${DOC_OUT} test=${TEST_OUT}"
+fi
+"${HOME}/.local/bin/agy" provider proxy status openrouter >/dev/null
 "${HOME}/.local/bin/agy" provider remove openrouter >/dev/null
 if ! curl -sS --max-time 2 "http://127.0.0.1:${OR_PORT}/health" >/dev/null 2>&1; then
   pass "agy provider remove automatically stopped running openrouter proxy"
@@ -400,10 +413,13 @@ HOOK_OV=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumS
 printf '%s\n' '{"type":"PLANNER_RESPONSE","step_index":11,"input_tokens":450000,"cache_read_tokens":0}' >> "${TRANSCRIPT}"
 HOOK_HI1=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":40,"transcriptPath":"%s","artifactDirectoryPath":"%s"}' "${TRANSCRIPT}" "${ART_DIR}" 2>/dev/null | "${HOOK_BIN}" 2>/dev/null)
 HOOK_HI2=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":41,"transcriptPath":"%s","artifactDirectoryPath":"%s"}' "${TRANSCRIPT}" "${ART_DIR}" 2>/dev/null | "${HOOK_BIN}" 2>/dev/null)
+printf '%s\n' '{"type":"PLANNER_RESPONSE","step_index":12,"input_tokens":null,"cache_read_tokens":null}' >> "${TRANSCRIPT}"
+HOOK_NULL=$(printf '{"conversationId":"conv-test-1","invocationNum":0,"initialNumSteps":42,"transcriptPath":"%s","artifactDirectoryPath":"%s"}' "${TRANSCRIPT}" "${ART_DIR}" 2>/dev/null | "${HOOK_BIN}" 2>/dev/null)
 if [ "${HOOK_LOW}" = "{}" ] && \
    printf '%s' "${HOOK_OV}" | grep -F '"injectSteps"' >/dev/null && \
    printf '%s' "${HOOK_HI1}" | grep -F '"injectSteps"' >/dev/null && \
-   [ "${HOOK_HI2}" = "{}" ]; then
+   [ "${HOOK_HI2}" = "{}" ] && \
+   [ "${HOOK_NULL}" = "{}" ]; then
   pass "auto_compact_guard ASM hook handles 400K threshold, env override, and step cooldown"
 else
   fail "hook check failed: low=${HOOK_LOW} ov=${HOOK_OV} hi1=${HOOK_HI1} hi2=${HOOK_HI2}"

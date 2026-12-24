@@ -852,27 +852,30 @@ jmp .sq_scan
 mov r15, r9
 jmp .mk_val
 .dq_val:
-inc r8
+lea rbp, [r8+1]
 mov rdx, r15
-sub rdx, r8
+sub rdx, rbp
 lea rdi, [rdx+1]
 call malloc wrt ..plt
 test rax, rax
-jz .mk_val
-mov r9, rax
+jnz .dq_buf_ok
+mov r8, rbp
+jmp .mk_val
+.dq_buf_ok:
+mov r13, rax
 xor ecx, ecx
 .dq_scan:
-cmp r8, r15
+cmp rbp, r15
 jae .dq_done
-mov al, [r8]
+mov al, [rbp]
 cmp al, '"'
 je .dq_done
 cmp al, '\'
 jne .dq_emit
-inc r8
-cmp r8, r15
+inc rbp
+cmp rbp, r15
 jae .dq_done
-mov al, [r8]
+mov al, [rbp]
 cmp al, 'n'
 jne .dq_er
 mov al, 10
@@ -887,22 +890,20 @@ cmp al, 't'
 jne .dq_emit
 mov al, 9
 .dq_emit:
-mov [r9+rcx], al
+mov [r13+rcx], al
 inc rcx
-inc r8
+inc rbp
 jmp .dq_scan
 .dq_done:
-mov byte [r9+rcx], 0
+mov byte [r13+rcx], 0
 mov rdi, [rsp]
-mov rsi, r9
+mov rsi, r13
 mov rdx, rcx
 call json_new_str_n
-push rax
-sub rsp, 8
-mov rdi, r9
+mov rbp, rax
+mov rdi, r13
 call free wrt ..plt
-add rsp, 8
-pop rax
+mov rax, rbp
 jmp .set_kv
 .mk_val:
 mov rdx, r15
