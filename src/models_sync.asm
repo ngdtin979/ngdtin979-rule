@@ -1120,6 +1120,7 @@ format_provider_label:
 push rbx
 mov rbx, rdi
 lea rsi, [rel s_k_ppfx]
+lea rdx, [rel s_empty]
 call json_obj_get_str
 cmp byte [rax], 0
 jne .done

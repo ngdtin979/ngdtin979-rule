@@ -273,6 +273,14 @@ if printf '%s\n' "${KS_ALL}" | grep -F "MODELS_COUNT: 3" >/dev/null; then
 else
   fail "AGY_INCLUDE_MODELS=* mismatch: ${KS_ALL}"
 fi
+"${HOME}/.local/bin/agy" provider config openrouter --set 'AGY_EXTRA_MODELS=["extra/custom-model"]' >/dev/null
+KS_EXT=$("${HOME}/.local/bin/agy" provider key-status openrouter 2>&1)
+if printf '%s\n' "${KS_EXT}" | grep -F "MODELS_COUNT: 4" >/dev/null; then
+  pass "AGY_EXTRA_MODELS appended extra model and synced cleanly"
+else
+  fail "AGY_EXTRA_MODELS mismatch: ${KS_EXT}"
+fi
+"${HOME}/.local/bin/agy" provider config openrouter --unset AGY_EXTRA_MODELS >/dev/null
 OR_PROXY_URL="http://127.0.0.1:${OR_PORT}"
 PTY_OR=$("${REPO_ROOT}/bin/pty_run" "openrouter" "${HOME}/.local/bin/agy" -p "via-pty" 2>&1)
 PTY_IDX=$("${REPO_ROOT}/bin/pty_run" "3" "${HOME}/.local/bin/agy" -p "via-pty-index" 2>&1)

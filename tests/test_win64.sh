@@ -224,6 +224,14 @@ if printf '%s\n' "${KS_ALL}" | grep -F "MODELS_COUNT: 3" >/dev/null; then
 else
   fail "AGY_INCLUDE_MODELS=* mismatch: ${KS_ALL}"
 fi
+"${HOME}/.local/bin/agy.exe" provider config openrouter --set 'AGY_EXTRA_MODELS=["extra/custom-model"]' >/dev/null
+KS_EXT=$("${HOME}/.local/bin/agy.exe" provider key-status openrouter 2>&1 | tr -d '\r')
+if printf '%s\n' "${KS_EXT}" | grep -F "MODELS_COUNT: 4" >/dev/null; then
+  pass "AGY_EXTRA_MODELS appended extra model and synced cleanly"
+else
+  fail "AGY_EXTRA_MODELS mismatch: ${KS_EXT}"
+fi
+"${HOME}/.local/bin/agy.exe" provider config openrouter --unset AGY_EXTRA_MODELS >/dev/null
 OR_PROXY_URL="http://127.0.0.1:${OR_PORT}"
 LAUNCH_OR=$("${HOME}/.local/bin/agy.exe" --provider openrouter -p hi --dangerously-skip-permissions < /dev/null 2>&1 | tr -d '\r')
 if printf '%s' "${LAUNCH_OR}" | grep -F "\"GOOGLE_GEMINI_BASE_URL\":\"${OR_PROXY_URL}\"" >/dev/null && \
