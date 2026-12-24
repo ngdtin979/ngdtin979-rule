@@ -1322,7 +1322,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 4120
+ALLOC_STACK 4120
 mov r12, rdi
 mov r13, rsi
 mov r14, rdx
@@ -1448,7 +1448,7 @@ remove_tree_rf:
 push rbx
 push r12
 push r13
-sub rsp, 4112
+ALLOC_STACK 4112
 mov r12, rdi
 call is_directory
 test eax, eax

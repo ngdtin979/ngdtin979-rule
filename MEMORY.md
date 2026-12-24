@@ -26,7 +26,7 @@
 - API key chỉ lưu trong `~/.config/agy-providers/state/<id>/env` (`chmod 600` trên POSIX), không xuất hiện trong Git, log hay `MEMORY.md`.
 
 ## 5. Quyết định Kiến trúc & Bẫy Kỹ thuật Đã gặp
-- Chuẩn hóa toàn bộ codebase dùng SysV ABI nội bộ + `win64_rt.asm`/`win64_http.asm` adapter (`snprintf` đổi `%ld` -> `%lld` cho Win64 UCRT, `_O_BINARY` + mapping cờ `O_CREAT/TRUNC/APPEND`, `setsockopt` `SO_REUSEADDR`).
+- Chuẩn hóa toàn bộ codebase dùng SysV ABI nội bộ + `win64_rt.asm`/`win64_http.asm` adapter (`snprintf` đổi `%ld` -> `%lld` cho Win64 UCRT, `_O_BINARY` + mapping cờ `O_CREAT/TRUNC/APPEND`, `setsockopt` `SO_REUSEADDR`, `--allow-multiple-definition` trong `WIN_LDFLAGS`, và macro `ALLOC_STACK` trong `src/abi.inc` probe từng bước `3584` byte chống lỗi guard-page Windows với frame `>= 4096` byte).
 - Trên Windows Git Bash (`HOME=/tmp/...`), POSIX path bị Win32 `CreateFileA` từ chối; `get_home_dir` và `cli_get_home` bỏ qua `HOME` bắt đầu bằng single `/` để rơi sang `USERPROFILE`.
 - Ngưỡng hook `400K` token + cooldown `24` bước bảo toàn prefix prompt cache cho model `512K`–`1M`.
 

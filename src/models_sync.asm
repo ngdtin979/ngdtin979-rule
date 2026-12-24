@@ -1927,7 +1927,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 12728
+ALLOC_STACK 12728
 ; P=6(48)+F=12728 -> rsp % 16 == 0!
 ; [0..31]=arena, [32..103]=ppaths, [104..327]=resolved_env, [328..351]=out_sb, [352..375]=url_sb,
 ; [376..399]=hdrs_arr(32 ptrs=256B -> 376..631), [632..655]=body_sb,

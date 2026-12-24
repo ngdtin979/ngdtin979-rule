@@ -185,4 +185,22 @@
 %define PPATH_LOG 56
 %define PPATH_AUTOSTART 64
 %define PPATH_SIZE 72
+%macro ALLOC_STACK 1
+%ifdef WIN64
+%assign _as_rem (%1)
+%rep 16
+%if _as_rem > 3584
+sub rsp, 3584
+test dword [rsp], eax
+%assign _as_rem _as_rem - 3584
+%endif
+%endrep
+%if _as_rem > 0
+sub rsp, _as_rem
+test dword [rsp], eax
+%endif
+%else
+sub rsp, %1
+%endif
+%endmacro
 %endif

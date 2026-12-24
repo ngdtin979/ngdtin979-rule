@@ -4855,7 +4855,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 3368
+ALLOC_STACK 3368
 ; P=6(48)+F=3368 -> rsp % 16 == 0!
 ; [0..31]=arena, [32..55]=body_sb, [56..71]=method, [72..2119]=path, [2120]=hdrs_obj,
 ; [2128]=norm_path, [2136]=route_path, [2144..2399]=model_name, [2400..2655]=orig_model,

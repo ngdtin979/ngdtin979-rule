@@ -130,7 +130,7 @@ Luôn bảo toàn binary `agy` gốc trước khi cài binary multi-call ASM và
    ```bash
    make -C ~/.config/ngdtin979-rule strip
    mkdir -p ~/.local/share/agy-providers/native ~/.local/bin ~/.gemini/config/hooks
-   if [ -e ~/.local/bin/agy ] && ! head -c 2097152 ~/.local/bin/agy 2>/dev/null | grep -aFq "AGY_PROVIDER_WRAPPER"; then
+   if [ -e ~/.local/bin/agy ] && ! head -c 2097152 ~/.local/bin/agy 2>/dev/null | grep -aF "AGY_PROVIDER_WRAPPER" >/dev/null; then
      if [ -L ~/.local/bin/agy ]; then
        RESOLVED_AGY=$(readlink -f ~/.local/bin/agy 2>/dev/null || true)
        if [ -n "${RESOLVED_AGY}" ] && [ -x "${RESOLVED_AGY}" ]; then

@@ -76,7 +76,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 12744
+ALLOC_STACK 12744
 ; P=6(48)+F=12744+8=12800 -> aligned!
 ; [0..63]=outgoing args, [64..167]=URL_COMPONENTSW(104B), [168..175]=dwStatus, [176..183]=dwLen,
 ; [184..215]=hdr_num_buf(32B), [216]=hConn, [224]=hReq, [232]=method, [240]=url, [248]=hdrs_arr, [256]=hdr_cnt, [264]=body, [272]=body_len,
@@ -325,7 +325,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 16488
+ALLOC_STACK 16488
 ; P=6(48)+F=16488+8=16544 (% 16 == 0)
 ; [0..63]=outgoing, [64]=hConn, [72]=hReq, [80]=dwAvail, [84]=dwRead, [88..16471]=rx_buf(16384B)
 ; caller args at [rsp+16544]: [0]=timeout_sec, [8]=out_status, [16]=out_ra, [24]=out_body_sb
@@ -395,7 +395,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 17560
+ALLOC_STACK 17560
 ; P=6(48)+F=17560+8=17616 (% 16 == 0)
 ; [0..63]=outgoing, [64]=hConn, [72]=hReq, [80]=dwAvail, [84]=dwRead, [88..599]=hdrW(512B), [600..1111]=hdrA(512B), [1112..1143]=dwLen
 ; [1144..17527]=rx_buf(16384B)

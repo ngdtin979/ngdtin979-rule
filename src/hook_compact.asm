@@ -193,7 +193,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 8792
+ALLOC_STACK 8792
 ; frame map: [0..23]=stdin_sb, [24..55]=main_arena, [56..79]=out_sb, [80..87]=state_ptr,
 ; [88..95]=threshold, [96..103]=cooldown, [104..111]=ctx_tok, [112..119]=cur_step,
 ; [120..127]=conv_id, [128..135]=all_state, [136..4231]=scratch_dir, [4232..8327]=state_path, [8328..8775]=reminder_buf

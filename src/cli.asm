@@ -517,7 +517,7 @@ ret
 ; char *arena_path_join(arena_t *a, const char *dir, const char *file)
 arena_path_join:
 push rbx
-sub rsp, 4096
+ALLOC_STACK 4096
 mov rbx, rdi
 mov rdi, rsp
 mov r8, rsi
@@ -612,7 +612,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 4168
+ALLOC_STACK 4168
 ; P=6(48)+F=4168+8=4224 -> aligned!
 ; [0..4095]=path, [4096..4119]=sb, [4120]=len, [4128]=raw_ptr, [4136]=obj
 mov rbx, rdi
@@ -747,7 +747,7 @@ push rbx
 push rbp
 push r12
 push r13
-sub rsp, 8360
+ALLOC_STACK 8360
 ; P=4(32)+F=8360+8=8400 -> aligned!
 ; [0..4095]=self_real, [4096..8191]=cand_real, [8192..8335]=st, [8336]=len
 mov rbx, rdi
@@ -854,7 +854,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 8232
+ALLOC_STACK 8232
 ; P=6(48)+F=8232+8=8288 -> aligned!
 ; [0..4095]=cand_buf, [4096..8191]=seen_buf(unused scratch), [8192]=arena, [8200]=path_dup
 mov [rsp+8192], rdi
@@ -1276,7 +1276,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 4120
+ALLOC_STACK 4120
 ; [0..4095]=path, [4096]=len, [4104]=pid_val
 mov rbx, rdi
 xor r12d, r12d
@@ -1357,7 +1357,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 4280
+ALLOC_STACK 4280
 ; P=6(48)+F=4280+8=4336 -> aligned!
 ; [0..39]=rt, [40..63]=port_str, [64..79]=status, [80..4175]=self_exe, [4176..4247]=proxy_argv(9 ptrs),
 ; [4248]=arena, [4256]=manifest, [4264]=renv, [4272]=pid
@@ -2828,7 +2828,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 4552
+ALLOC_STACK 4552
 ; P=6(48)+F=4552+8=4608 -> aligned!
 ; [0..71]=ppaths, [72..295]=renv, [296..335]=rt, [336..4431]=lease_path/scratch(4096B),
 ; [4432]=arena, [4440]=m, [4448]=fwd_argc, [4456]=fwd_argv, [4464]=first_pos,
@@ -3665,7 +3665,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 4808
+ALLOC_STACK 4808
 ; P=6(48)+F=4808+8=4864 -> aligned!
 ; [0..63]=outgoing args, [64..71]=manifests, [72..79]=mcount, [80]=arena, [88]=argc, [96]=argv,
 ; [104]=subcmd, [112..4207]=err_or_path_buf(4096B), [4208..4799]=subcmd scratch

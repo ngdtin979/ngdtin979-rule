@@ -447,7 +447,7 @@ push rbx
 push rbp
 push r12
 push r13
-sub rsp, 8216
+ALLOC_STACK 8216
 mov rbx, rdi
 mov r12, rsi
 mov r13, rdx
@@ -1307,7 +1307,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 8248
+ALLOC_STACK 8248
 ; [0..4095]=pdir, [4096..8191]=fpath, [8192]=arr_ptr, [8200]=cnt, [8208]=cap, [8216]=dirp, [8224]=flen
 mov rbx, rdi
 mov r12, rsi
@@ -1510,7 +1510,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 8248
+ALLOC_STACK 8248
 ; [0..4095]=cfg_root, [4096..8191]=cfg_path, [8192..8239]=arena/len
 mov rbx, rdi
 mov r12, rsi
@@ -1605,7 +1605,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 8344
+ALLOC_STACK 8344
 ; [0..4095]=cfg_root, [4096..8191]=cfg_path, [8192..8255]=id_buf, [8256]=manifests, [8264]=count, [8272]=len, [8280..8303]=sb
 mov rbx, rdi
 mov r12, rsi
@@ -3786,7 +3786,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 8312
+ALLOC_STACK 8312
 ; [0..4095]=cfg_root, [4096..8191]=target_path, [8192..8255]=norm_id, [8256]=manifests, [8264]=count, [8272..8295]=sb
 ; stack (+56): [8368]=err_cap
 mov rbx, rdi
@@ -4054,7 +4054,7 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 8344
+ALLOC_STACK 8344
 ; [0..4095]=cfg_root, [4096..8191]=manifest_path, [8192..8255]=id_buf, [8256..8327]=ppaths, [8328]=def_buf? reuse 0..4095 after
 mov rbx, rdi
 mov r12, rdx

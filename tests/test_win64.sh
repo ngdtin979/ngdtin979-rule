@@ -67,7 +67,7 @@ fi
 echo "--- build pure ASM PE64 binaries and verify AGY_PROVIDER_WRAPPER marker ---"
 make -C "${REPO_ROOT}" win64-test-bins >/dev/null
 AGY_BUILT="${REPO_ROOT}/bin/agy.exe"
-if [ -f "${AGY_BUILT}" ] && head -c 2097152 "${AGY_BUILT}" | grep -aFq "AGY_PROVIDER_WRAPPER"; then
+if [ -f "${AGY_BUILT}" ] && head -c 2097152 "${AGY_BUILT}" | grep -aF "AGY_PROVIDER_WRAPPER" >/dev/null; then
   pass "pure ASM bin/agy.exe built with AGY_PROVIDER_WRAPPER marker"
 else
   fail "bin/agy.exe missing or lacks AGY_PROVIDER_WRAPPER marker"
@@ -88,7 +88,7 @@ install_win64_toolchain() {
   cp "${HOME}/.config/ngdtin979-rule/skills/team/SKILL.md" "${HOME}/.gemini/config/skills/team/SKILL.md"
   cp "${HOME}/.config/ngdtin979-rule/agents/team-worker.md" "${HOME}/.config/ngdtin979-rule/agents/team-critic.md" "${HOME}/.config/ngdtin979-rule/agents/team-auditor.md" "${HOME}/.gemini/config/agents/"
   cp "${HOME}/.config/ngdtin979-rule/hooks/hooks.json" "${HOME}/.gemini/config/hooks.json"
-  if [ -e "${HOME}/.local/bin/agy.exe" ] && ! head -c 2097152 "${HOME}/.local/bin/agy.exe" 2>/dev/null | grep -aFq "AGY_PROVIDER_WRAPPER"; then
+  if [ -e "${HOME}/.local/bin/agy.exe" ] && ! head -c 2097152 "${HOME}/.local/bin/agy.exe" 2>/dev/null | grep -aF "AGY_PROVIDER_WRAPPER" >/dev/null; then
     mv -f "${HOME}/.local/bin/agy.exe" "${HOME}/.local/share/agy-providers/native/agy.exe"
   fi
   cp -f "${AGY_BUILT}" "${HOME}/.local/bin/agy.exe"
@@ -129,7 +129,7 @@ cp "${REPO_ROOT}/bin/stub_native_agy.exe" "${HOME}/.local/bin/agy.exe"
 chmod +x "${HOME}/.local/bin/agy.exe"
 install_win64_toolchain
 install_win64_toolchain
-if [ -f "${HOME}/.local/share/agy-providers/native/agy.exe" ] && ! head -c 2097152 "${HOME}/.local/share/agy-providers/native/agy.exe" | grep -aFq "AGY_PROVIDER_WRAPPER"; then
+if [ -f "${HOME}/.local/share/agy-providers/native/agy.exe" ] && ! head -c 2097152 "${HOME}/.local/share/agy-providers/native/agy.exe" | grep -aF "AGY_PROVIDER_WRAPPER" >/dev/null; then
   pass "native agy.exe moved safely and preserved across idempotent re-install"
 else
   fail "native agy.exe missing or overwritten by wrapper on re-install"

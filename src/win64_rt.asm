@@ -699,7 +699,7 @@ push rbp
 push r12
 push r13
 push r14
-sub rsp, 5280
+ALLOC_STACK 5280
 ; P=5(40)+F=5280+8=5328 -> aligned!
 ; [0..31]=shadow, [32..47]=args5..6, [48..111]=va_arr(64B), [112..1135]=fmt_buf(1024B), [1136..5231]=out_buf(4096B)
 ; caller stack args at [rsp + 5328] -> [5328]=arg3, [5336]=arg4, ...
