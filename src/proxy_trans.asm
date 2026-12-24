@@ -2702,11 +2702,11 @@ jmp .got_fr_id
 .fr_have_id:
 mov [rsp+256], rax
 .got_fr_id:
+lea rdi, [rsp+112]
+call sb_reset
 mov rdi, rbx
 lea rsi, [rel s_k_response]
 call json_obj_get
-lea rdi, [rsp+112]
-call sb_reset
 test rax, rax
 jz .resp_null
 cmp qword [rax+JVAL_TYPE], J_STR

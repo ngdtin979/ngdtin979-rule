@@ -331,9 +331,9 @@ sc_test: db "test", 0
 sc_proxy_ns: db "proxy", 0
 s_flag_pver: db "--provider-version", 0
 %ifdef WIN64
-s_fmt_version: db "AGY_WRAPPER_VERSION: 3.3.0", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: windows-x86_64", 10, "NATIVE_BIN: %s", 10, 0
+s_fmt_version: db "AGY_WRAPPER_VERSION: 3.3.1", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: windows-x86_64", 10, "NATIVE_BIN: %s", 10, 0
 %else
-s_fmt_version: db "AGY_WRAPPER_VERSION: 3.3.0", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: linux-x86_64", 10, "NATIVE_BIN: %s", 10, 0
+s_fmt_version: db "AGY_WRAPPER_VERSION: 3.3.1", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: linux-x86_64", 10, "NATIVE_BIN: %s", 10, 0
 %endif
 s_fmt_doctor_ok: db "DOCTOR_STATUS: OK", 10, 0
 s_fmt_doctor_fail: db "DOCTOR_STATUS: FAIL", 10, 0

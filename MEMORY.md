@@ -31,4 +31,5 @@
 - Ngưỡng hook `400K` token + cooldown `24` bước bảo toàn prefix prompt cache cho model `512K`–`1M`.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
-- Cập nhật v3.3.0: nâng cấp `AGENTS.md` (toán tử Phản tư Bậc 3, giao thức `Planner -> Executor`, chuẩn Dual-ABI `x86_64`), `hooks/hooks.json` (lệnh dual-shell `sh -c`/`cmd /c` cho 3 sự kiện `SessionStart`, `PreInvocation`, `PreToolUse`), và `src/hook_compact.asm` (`SessionStart` nạp `MEMORY.md`, `PreInvocation` nhận biết `CHECKPOINT` + ngưỡng thích ứng qua `AGY_ACTIVE_SETTINGS` từ `cli.asm`, `PreToolUse` chặn Red-Line Tầng 0), đồng bộ tài liệu + `tests/` (`10/10` unit tests + E2E Linux/Windows).
+- Cập nhật v3.3.1: sửa lỗi `sb_reset` ghi đè `rax` trước `test rax, rax` tại `.got_fr_id` trong `src/proxy_trans.asm` (khiến mọi `functionResponse` bị dịch thành `{"result":}` rỗng), chặn `json_write_rec` phát JSON lỗi trên `JVAL_TYPE` không hợp lệ, bổ sung test `function_response_roundtrip` (`11/11` unit tests + E2E Linux/Windows).
+- v3.3.0: nâng cấp `AGENTS.md` (toán tử Phản tư Bậc 3, giao thức `Planner -> Executor`, chuẩn Dual-ABI `x86_64`), `hooks/hooks.json` (`sh -c`/`cmd /c` cho `SessionStart`, `PreInvocation`, `PreToolUse`), và `src/hook_compact.asm`.

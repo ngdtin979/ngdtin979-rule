@@ -146,8 +146,8 @@ fi
 echo "--- provider commands work with no native agy binary present ---"
 VER_WRAP=$("${HOME}/.local/bin/agy" provider version 2>&1 || true)
 VER_TOP=$("${HOME}/.local/bin/agy" --provider-version 2>&1 || true)
-if printf '%s' "${VER_WRAP}" | grep -F "AGY_WRAPPER_VERSION: 3.3.0" >/dev/null && printf '%s' "${VER_TOP}" | grep -F "AGY_WRAPPER_VERSION: 3.3.0" >/dev/null; then
-  pass "agy provider version and --provider-version report 3.3.0"
+if printf '%s' "${VER_WRAP}" | grep -F "AGY_WRAPPER_VERSION: 3.3.1" >/dev/null && printf '%s' "${VER_TOP}" | grep -F "AGY_WRAPPER_VERSION: 3.3.1" >/dev/null; then
+  pass "agy provider version and --provider-version report 3.3.1"
 else
   fail "agy provider version failed: ${VER_WRAP} | ${VER_TOP}"
 fi
@@ -387,6 +387,20 @@ if printf '%s' "${DOC_OUT}" | grep -F "UPSTREAM_PROBE: HTTP 200" >/dev/null && \
   pass "agy provider doctor and test verified live against stub_upstream"
 else
   fail "doctor/test failed: doc=${DOC_OUT} test=${TEST_OUT}"
+fi
+rm -f "${REQ_LOG}"
+FR_RESP=$(curl -sS -w '\nHTTP_STATUS:%{http_code}' -H "Content-Type: application/json" \
+  -d '{"contents":[{"role":"user","parts":[{"text":"run tools"}]},{"role":"model","parts":[{"functionCall":{"name":"run_command","args":{"CommandLine":"Get-Date"}}},{"functionCall":{"name":"read_file","args":{"Path":"AGENTS.md"}}}]},{"role":"user","parts":[{"functionResponse":{"name":"run_command","response":{"output":"HELLO_TOOL_OK"}}},{"functionResponse":{"name":"read_file","response":{"content":"FILE_DATA_OK","exit":0}}}]}]}' \
+  "http://127.0.0.1:${OR_PORT}/v1beta/models/opc%2Fdeepseek-v4.1-flash:generateContent")
+FR_REQ_1=$(sed -n '1p' "${REQ_LOG}")
+if printf '%s' "${FR_RESP}" | grep -F 'HTTP_STATUS:200' >/dev/null && \
+   printf '%s' "${FR_REQ_1}" | grep -F '"role":"tool"' >/dev/null && \
+   printf '%s' "${FR_REQ_1}" | grep -F 'HELLO_TOOL_OK' >/dev/null && \
+   printf '%s' "${FR_REQ_1}" | grep -F 'FILE_DATA_OK' >/dev/null && \
+   ! printf '%s' "${FR_REQ_1}" | grep -F 'result":}' >/dev/null; then
+  pass "proxy functionResponse translation preserves tool outputs without empty result"
+else
+  fail "proxy functionResponse translation failed: resp=${FR_RESP} req=${FR_REQ_1}"
 fi
 "${HOME}/.local/bin/agy" provider proxy status openrouter >/dev/null
 "${HOME}/.local/bin/agy" provider remove openrouter >/dev/null

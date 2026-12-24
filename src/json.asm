@@ -1777,7 +1777,7 @@ call sb_append_char
 jmp .done
 .chk_obj:
 cmp rax, J_OBJ
-jne .done
+jne .write_invalid_null
 mov rbp, [rbx+JVAL_VAL]
 test rbp, rbp
 jnz .obj_nonempty
@@ -1839,6 +1839,11 @@ call emit_indent
 mov rdi, r12
 mov esi, '}'
 call sb_append_char
+jmp .done
+.write_invalid_null:
+mov rdi, r12
+lea rsi, [rel s_null]
+call sb_append_cstr
 .done:
 pop r14
 pop r13

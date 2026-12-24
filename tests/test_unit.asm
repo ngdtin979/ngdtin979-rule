@@ -84,6 +84,25 @@ n_red: db "hook_redline_guard", 0
 n_sur: db "surrogate_utf16", 0
 n_glb: db "glob_match_case", 0
 n_s64: db "sub64k_context", 0
+n_fr: db "function_response_roundtrip", 0
+s_fr_json:
+db "{", 34, "contents", 34, ":["
+db "{", 34, "role", 34, ":", 34, "user", 34, ",", 34, "parts", 34, ":[{", 34, "text", 34, ":", 34, "run tools", 34, "}]},"
+db "{", 34, "role", 34, ":", 34, "model", 34, ",", 34, "parts", 34, ":["
+db "{", 34, "functionCall", 34, ":{", 34, "name", 34, ":", 34, "read_file", 34, ",", 34, "args", 34, ":{", 34, "Path", 34, ":", 34, "AGENTS.md", 34, "}}},"
+db "{", 34, "functionCall", 34, ":{", 34, "name", 34, ":", 34, "run_command", 34, ",", 34, "args", 34, ":{", 34, "CommandLine", 34, ":", 34, "Get-Date", 34, "}}}"
+db "]},"
+db "{", 34, "role", 34, ":", 34, "user", 34, ",", 34, "parts", 34, ":["
+db "{", 34, "functionResponse", 34, ":{", 34, "name", 34, ":", 34, "run_command", 34, ",", 34, "response", 34, ":{", 34, "output", 34, ":", 34, "hello_from_ps", 34, "}}},"
+db "{", 34, "functionResponse", 34, ":{", 34, "name", 34, ":", 34, "read_file", 34, ",", 34, "response", 34, ":{", 34, "content", 34, ":", 34, "file_body", 34, ",", 34, "lines", 34, ":42}}}"
+db "]}]}", 0
+k_role: db "role", 0
+k_tool: db "tool", 0
+k_tcid: db "tool_call_id", 0
+s_call1: db "call_1", 0
+s_call2: db "call_2", 0
+s_fr_out1: db "hello_from_ps", 0
+s_fr_out2: db "{", 34, "content", 34, ":", 34, "file_body", 34, ",", 34, "lines", 34, ":42}", 0
 s_red_b1: db "rm -rf /", 0
 s_red_b2: db "sudo rm -rf --no-preserve-root /*", 0
 s_red_b3: db "cd /tmp && rm -fr ~", 0
@@ -650,6 +669,105 @@ mov ebx, 1
 .t10_rep:
 mov edi, ebx
 lea rsi, [rel n_s64]
+call report_chk
+test eax, eax
+jnz .t11
+inc r12d
+.t11:
+; 11) function_response_roundtrip
+xor ebx, ebx
+lea rdi, [rel s_fr_json]
+mov r13, rdi
+xor edx, edx
+.fr_len:
+cmp byte [r13+rdx], 0
+je .fr_parse
+inc rdx
+jmp .fr_len
+.fr_parse:
+lea rdi, [rsp+32]
+mov rsi, r13
+call json_parse
+test rax, rax
+jz .t11_rep
+mov r13, rax
+lea rax, [rel s_max_lc]
+mov [rsp], rax
+lea rax, [rel s_or]
+mov [rsp+8], rax
+mov qword [rsp+16], 0
+lea rax, [rel s_empty]
+mov [rsp+24], rax
+lea rdi, [rsp+32]
+mov rsi, r13
+lea rdx, [rel s_deep]
+xor ecx, ecx
+xor r8d, r8d
+mov r9d, 32768
+call gemini_to_openai_request
+test rax, rax
+jz .t11_rep
+mov rdi, rax
+lea rsi, [rel k_messages]
+call json_obj_get
+test rax, rax
+jz .t11_rep
+cmp qword [rax+JVAL_TYPE], J_ARR
+jne .t11_rep
+cmp qword [rax+JVAL_COUNT], 4
+jne .t11_rep
+mov r13, [rax+JVAL_VAL]
+mov r13, [r13+JELEM_NEXT]
+mov r13, [r13+JELEM_NEXT]
+; messages[2]: tool call_2 -> hello_from_ps
+mov r14, [r13+JELEM_VAL]
+mov rdi, r14
+lea rsi, [rel k_role]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov rdi, rax
+lea rsi, [rel k_tool]
+call strcmp wrt ..plt
+test eax, eax
+jnz .t11_rep
+mov rdi, r14
+lea rsi, [rel k_tcid]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+cmp byte [rax], 'c'
+jne .t11_rep
+mov r15, rax
+mov rdi, r14
+lea rsi, [rel k_content]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov rdi, rax
+lea rsi, [rel s_fr_out1]
+call strcmp wrt ..plt
+test eax, eax
+jnz .t11_rep
+; messages[3]: tool with different tool_call_id and JSON object content
+mov r13, [r13+JELEM_NEXT]
+mov r14, [r13+JELEM_VAL]
+mov rdi, r14
+lea rsi, [rel k_tcid]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov rdi, rax
+mov rsi, r15
+call strcmp wrt ..plt
+test eax, eax
+jz .t11_rep
+mov rdi, r14
+lea rsi, [rel k_content]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+cmp byte [rax], '{'
+jne .t11_rep
+mov ebx, 1
+.t11_rep:
+mov edi, ebx
+lea rsi, [rel n_fr]
 call report_chk
 test eax, eax
 jnz .done
