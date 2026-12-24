@@ -31,5 +31,5 @@
 - Ngưỡng hook `400K` token + cooldown `24` bước bảo toàn prefix prompt cache cho model `512K`–`1M`.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
-- Cập nhật v3.3.1: sửa lỗi `sb_reset` ghi đè `rax` trước `test rax, rax` tại `.got_fr_id` trong `src/proxy_trans.asm` (khiến mọi `functionResponse` bị dịch thành `{"result":}` rỗng), chặn `json_write_rec` phát JSON lỗi trên `JVAL_TYPE` không hợp lệ, bổ sung test `function_response_roundtrip` (`11/11` unit tests + E2E Linux/Windows).
-- v3.3.0: nâng cấp `AGENTS.md` (toán tử Phản tư Bậc 3, giao thức `Planner -> Executor`, chuẩn Dual-ABI `x86_64`), `hooks/hooks.json` (`sh -c`/`cmd /c` cho `SessionStart`, `PreInvocation`, `PreToolUse`), và `src/hook_compact.asm`.
+- Cập nhật **v3.4.0**: truyền tải trọn vẹn 5 toán tử Phản tư Bậc 3 vào `AGENTS.md` + đồng bộ docs/skills; nâng cấp `src/proxy.asm` (`GET /health` phát `"version"`), `src/cli.asm` (`tune_agy_settings_at_path`, `auto_tune_agy_settings_if_present`, tự động hot-reload proxy cũ khi nhàn rỗi), và `src/hook_compact.asm` (`SessionStart` tự tối ưu `settings.json` + `[agy-runtime]`, `PreInvocation` `[loop-guard]` mỗi 12 bước qua `detect_consecutive_tool_spin`, `PreToolUse` bảo vệ chéo POSIX/Android/Windows `cmd`/`powershell`/`rd`/`Remove-Item`/`format`).
+- Bộ kiểm thử: `14/14` unit tests (`test_unit.asm`), `test_bootstrap.sh`, `test_win64.sh`, và kiểm chứng thực tế qua `vilao` (`kazz/zai-org/glm-5.3-flash`).

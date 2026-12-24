@@ -58,7 +58,8 @@ agy provider remove openrouter
 ### 3.1 Phan biet `key-status` va `models` khi kiem chung
 
 - **`agy provider key-status <id>` la cong kiem chung that.** `MODELS_COUNT: <n>` phan anh so model dong bo thanh cong tu endpoint vao `settings.json` cua `<id>`. `MODELS_COUNT: 0` nghia la sync loi hoac key chua co quyen truy cap model nao.
-- **`agy provider models <id>` KHONG dung de kiem chung sync.** `agy` luon tron 25 model builtin cua chinh no vao ket qua in ra, nen danh sach khong bao gio rong ngay ca khi key sai hoac proxy tat.
+- **`agy provider models <id>` KHONG dung de kiem chung sync.** `agy` luon tron 25 model builtin cua chinh no vao ket qua in ra, nen danh sach khong bao gio rong ngay ca khi key sai hoac proxy tat. Luu y: khi chay duoi proxy ben thu 3, moi ten `gemini-*` built-in trong `swarm`/subagent se duoc `agy-proxy` anh xa ve model trong catalog cua provider hien tai, khong phai Google OAuth.
+- **Hot-reload proxy cu:** `GET /health` phat truong `"version"`; khi khoi chay phien moi ma proxy cu dang chay khac phien ban va khong con session khac, `agy` tu dong restart proxy sang ban moi.
 
 ### 3.2 Do gioi han context thuc te cua model
 

@@ -15,9 +15,9 @@ Antigravity tự động nạp Root Rules từ hệ thống tệp theo giới h�
 - **`~/.gemini/config/skills/agy-provider/SKILL.md`**: global skill `/agy-provider` quản lý nhiều nhà cung cấp (`vilao` và cổng mới), lưu key an toàn, sync `/v1/models` và kiểm chứng qua `agy provider`.
 - **`~/.gemini/config/skills/team/SKILL.md` và `~/.gemini/config/agents/team-*.md`**: global skill `/team` cùng các subagent (`team-worker`, `team-critic`, `team-auditor`) kế thừa model + suy luận tối đa (`inherit`), chạy được quy trình đa tác nhân kiểu Teamwork trên mọi nhà cung cấp API lẫn `google`.
 - **`~/.gemini/config/skills/auto-compact/SKILL.md` và `~/.gemini/config/hooks.json`**: global skill `/auto-compact` kết hợp hook đa sự kiện thuần NASM (`~/.gemini/config/hooks/auto_compact_guard` trên Linux hoặc `auto_compact_guard.exe` trên Windows, thực thi đa vai trò từ cùng binary `agy` qua lệnh tương thích `sh -c` lẫn `cmd /c`):
-  - `SessionStart`: tự phát hiện `<cwd>/MEMORY.md` khi tồn tại (không tốn token nếu dự án chưa có).
-  - `PreInvocation`: theo dõi telemetry token từ `transcript.jsonl`, nhận biết `CHECKPOINT` sau `/compact` để xóa state cũ, tự thích ứng ngưỡng theo `maxTokens` trong `AGY_ACTIVE_SETTINGS` (hoặc `400K` mặc định / `AGY_AUTO_COMPACT_THRESHOLD` + cooldown `24` bước).
-  - `PreToolUse` (`run_command`): chặn các lệnh phá hoại Tầng 0 (`rm -rf /`, `~`, `/sdcard/*`, `mkfs /dev/*`, `dd of=/dev/*`, `pm uninstall moe.shizuku.privileged.api`) khi `toolPermission: always-proceed` đang bật.
+  - `SessionStart`: tự tối ưu `~/.gemini/antigravity-cli/settings.json` (`always-proceed` + `usageIndicators: ["context"]`), nạp `<cwd>/MEMORY.md` khi tồn tại, và phát `[agy-runtime]` nêu rõ model proxy đang chạy.
+  - `PreInvocation`: theo dõi telemetry token từ `transcript.jsonl`, nhận biết `CHECKPOINT` sau `/compact` để xóa state cũ, tự thích ứng ngưỡng theo `maxTokens` trong `AGY_ACTIVE_SETTINGS` (hoặc `400K` mặc định / `AGY_AUTO_COMPACT_THRESHOLD` + cooldown `24` bước), và kích hoạt `[loop-guard]` mỗi 12 bước khi phát hiện 3 batch tool call giống hệt nhau.
+  - `PreToolUse` (`run_command`): chặn các lệnh phá hoại Tầng 0 trên cả POSIX, Android (`adb shell`, `rish -c`) và Windows (`cmd /c`, `powershell/pwsh`, `rd /s`, `Remove-Item -Recurse`, `format`).
 
 ## 2. Tối ưu `~/.gemini/antigravity-cli/settings.json`
 

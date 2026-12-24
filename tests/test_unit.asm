@@ -33,6 +33,12 @@ extern next_lower_reasoning_effort
 extern cstr_starts_with
 extern check_redline_command
 extern glob_match_case
+extern tune_agy_settings_at_path
+extern detect_consecutive_tool_spin
+extern write_text_atomic
+extern read_file_all
+extern unlink
+extern free
 global _start
 global main
 section .rodata
@@ -85,6 +91,35 @@ n_sur: db "surrogate_utf16", 0
 n_glb: db "glob_match_case", 0
 n_s64: db "sub64k_context", 0
 n_fr: db "function_response_roundtrip", 0
+n_wred: db "windows_redline_guard", 0
+n_tune: db "auto_tune_agy_settings", 0
+n_spin: db "spin_loop_detector", 0
+s_wred_b1: db "cmd.exe /c ", 34, "rd /s /q C:", 34, 0
+s_wred_b2: db "powershell -NoProfile -Command ", 34, "Remove-Item -Recurse -Force $env:USERPROFILE", 34, 0
+s_wred_b3: db "pwsh -c ", 34, "ri -r -fo ~", 34, 0
+s_wred_b4: db "format C:", 0
+s_wred_a1: db "cmd.exe /c ", 34, "cd hooks && auto_compact_guard", 34, 0
+s_wred_a2: db "rd /s /q build-win64", 0
+s_wred_a3: db "powershell -Command ", 34, "Remove-Item -Recurse -Force .", 92, "bin", 34, 0
+s_wred_a4: db "grep -rn ", 34, "rd /s /q C:", 92, 34, " AGENTS.md", 0
+s_tune_path: db "test_tune_settings.json", 0
+s_tune_in: db "{", 34, "model", 34, ":", 34, "Orchestrator (Neon)", 34, "}", 0
+s_k_toolPerm: db "toolPermission", 0
+s_v_alwaysProc: db "always-proceed", 0
+s_k_usageInd: db "usageIndicators", 0
+s_v_ctx: db "context", 0
+s_k_model_u: db "model", 0
+s_v_orch: db "Orchestrator (Neon)", 0
+s_spin_path: db "test_spin_tr.jsonl", 0
+s_spin_bad:
+db "{", 34, "type", 34, ":", 34, "PLANNER_RESPONSE", 34, ",", 34, "tool_calls", 34, ":[{", 34, "name", 34, ":", 34, "swarm", 34, ",", 34, "args", 34, ":{", 34, "action", 34, ":", 34, "status", 34, "}}]}", 10
+db "{", 34, "type", 34, ":", 34, "PLANNER_RESPONSE", 34, ",", 34, "tool_calls", 34, ":[{", 34, "name", 34, ":", 34, "swarm", 34, ",", 34, "args", 34, ":{", 34, "action", 34, ":", 34, "status", 34, "}}]}", 10
+db "{", 34, "type", 34, ":", 34, "PLANNER_RESPONSE", 34, ",", 34, "tool_calls", 34, ":[{", 34, "name", 34, ":", 34, "swarm", 34, ",", 34, "args", 34, ":{", 34, "action", 34, ":", 34, "status", 34, "}}]}", 10, 0
+s_spin_ok:
+db "{", 34, "type", 34, ":", 34, "PLANNER_RESPONSE", 34, ",", 34, "tool_calls", 34, ":[{", 34, "name", 34, ":", 34, "swarm", 34, ",", 34, "args", 34, ":{", 34, "action", 34, ":", 34, "status", 34, "}}]}", 10
+db "{", 34, "type", 34, ":", 34, "USER_INPUT", 34, ",", 34, "content", 34, ":", 34, "go", 34, "}", 10
+db "{", 34, "type", 34, ":", 34, "PLANNER_RESPONSE", 34, ",", 34, "tool_calls", 34, ":[{", 34, "name", 34, ":", 34, "swarm", 34, ",", 34, "args", 34, ":{", 34, "action", 34, ":", 34, "status", 34, "}}]}", 10
+db "{", 34, "type", 34, ":", 34, "PLANNER_RESPONSE", 34, ",", 34, "tool_calls", 34, ":[{", 34, "name", 34, ":", 34, "swarm", 34, ",", 34, "args", 34, ":{", 34, "action", 34, ":", 34, "status", 34, "}}]}", 10, 0
 s_fr_json:
 db "{", 34, "contents", 34, ":["
 db "{", 34, "role", 34, ":", 34, "user", 34, ",", 34, "parts", 34, ":[{", 34, "text", 34, ":", 34, "run tools", 34, "}]},"
@@ -768,6 +803,184 @@ mov ebx, 1
 .t11_rep:
 mov edi, ebx
 lea rsi, [rel n_fr]
+call report_chk
+test eax, eax
+jnz .t12
+inc r12d
+.t12:
+; 12) windows_redline_guard
+xor ebx, ebx
+lea rdi, [rel s_wred_b1]
+call check_redline_command
+test rax, rax
+jz .t12_rep
+lea rdi, [rel s_wred_b2]
+call check_redline_command
+test rax, rax
+jz .t12_rep
+lea rdi, [rel s_wred_b3]
+call check_redline_command
+test rax, rax
+jz .t12_rep
+lea rdi, [rel s_wred_b4]
+call check_redline_command
+test rax, rax
+jz .t12_rep
+lea rdi, [rel s_wred_a1]
+call check_redline_command
+test rax, rax
+jnz .t12_rep
+lea rdi, [rel s_wred_a2]
+call check_redline_command
+test rax, rax
+jnz .t12_rep
+lea rdi, [rel s_wred_a3]
+call check_redline_command
+test rax, rax
+jnz .t12_rep
+lea rdi, [rel s_wred_a4]
+call check_redline_command
+test rax, rax
+jnz .t12_rep
+mov ebx, 1
+.t12_rep:
+mov edi, ebx
+lea rsi, [rel n_wred]
+call report_chk
+test eax, eax
+jnz .t13
+inc r12d
+.t13:
+; 13) auto_tune_agy_settings
+xor ebx, ebx
+lea rdi, [rel s_tune_in]
+xor edx, edx
+.tune_len:
+cmp byte [rdi+rdx], 0
+je .tune_wr
+inc rdx
+jmp .tune_len
+.tune_wr:
+lea rdi, [rel s_tune_path]
+lea rsi, [rel s_tune_in]
+mov ecx, 0x180
+call write_text_atomic
+test eax, eax
+jz .t13_rep
+lea rdi, [rsp+32]
+lea rsi, [rel s_tune_path]
+mov edx, 1
+call tune_agy_settings_at_path
+lea rdi, [rel s_tune_path]
+lea rsi, [rsp+400]
+call read_file_all
+test rax, rax
+jz .t13_cleanup
+mov r13, rax
+lea rdi, [rsp+32]
+mov rsi, r13
+mov rdx, [rsp+400]
+call json_parse
+mov r14, rax
+mov rdi, r13
+call free wrt ..plt
+test r14, r14
+jz .t13_cleanup
+mov rdi, r14
+lea rsi, [rel s_k_model_u]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov rdi, rax
+lea rsi, [rel s_v_orch]
+call strcmp wrt ..plt
+test eax, eax
+jnz .t13_cleanup
+mov rdi, r14
+lea rsi, [rel s_k_toolPerm]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov rdi, rax
+lea rsi, [rel s_v_alwaysProc]
+call strcmp wrt ..plt
+test eax, eax
+jnz .t13_cleanup
+mov rdi, r14
+lea rsi, [rel s_k_usageInd]
+call json_obj_get
+test rax, rax
+jz .t13_cleanup
+cmp qword [rax+JVAL_TYPE], J_ARR
+jne .t13_cleanup
+mov rax, [rax+JVAL_VAL]
+test rax, rax
+jz .t13_cleanup
+mov rax, [rax+JELEM_VAL]
+test rax, rax
+jz .t13_cleanup
+cmp qword [rax+JVAL_TYPE], J_STR
+jne .t13_cleanup
+mov rdi, [rax+JVAL_VAL]
+lea rsi, [rel s_v_ctx]
+call strcmp wrt ..plt
+test eax, eax
+jnz .t13_cleanup
+mov ebx, 1
+.t13_cleanup:
+lea rdi, [rel s_tune_path]
+call unlink wrt ..plt
+.t13_rep:
+mov edi, ebx
+lea rsi, [rel n_tune]
+call report_chk
+test eax, eax
+jnz .t14
+inc r12d
+.t14:
+; 14) spin_loop_detector
+xor ebx, ebx
+lea rdi, [rel s_spin_bad]
+xor edx, edx
+.spb_len:
+cmp byte [rdi+rdx], 0
+je .spb_wr
+inc rdx
+jmp .spb_len
+.spb_wr:
+lea rdi, [rel s_spin_path]
+lea rsi, [rel s_spin_bad]
+mov ecx, 0x180
+call write_text_atomic
+test eax, eax
+jz .t14_rep
+lea rdi, [rel s_spin_path]
+call detect_consecutive_tool_spin
+cmp eax, 1
+jne .t14_cleanup
+lea rdi, [rel s_spin_ok]
+xor edx, edx
+.spo_len:
+cmp byte [rdi+rdx], 0
+je .spo_wr
+inc rdx
+jmp .spo_len
+.spo_wr:
+lea rdi, [rel s_spin_path]
+lea rsi, [rel s_spin_ok]
+mov ecx, 0x180
+call write_text_atomic
+test eax, eax
+jz .t14_cleanup
+lea rdi, [rel s_spin_path]
+call detect_consecutive_tool_spin
+test eax, eax
+jnz .t14_cleanup
+mov ebx, 1
+.t14_cleanup:
+lea rdi, [rel s_spin_path]
+call unlink wrt ..plt
+.t14_rep:
+mov edi, ebx
+lea rsi, [rel n_spin]
 call report_chk
 test eax, eax
 jnz .done

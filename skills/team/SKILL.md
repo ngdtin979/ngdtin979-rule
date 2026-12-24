@@ -9,7 +9,7 @@ Use this skill when the user invokes `/team` or asks for a Teamwork-style multi-
 ## Model & Concurrency Policy
 
 1. **Preserve Maximum Reasoning (`inherit`)**:
-   - Always pass `model="inherit"` (in `run_workflow`) or `Model="inherit"` (in `invoke_subagent`) and leave `model` unset in `swarm{action:"add"}` so every explorer, worker, critic, and auditor runs at the active conversation's full model and reasoning effort. Never downgrade workers to `flash` unless the user explicitly asks for cost/speed routing.
+   - Always pass `model="inherit"` (in `run_workflow`) or `Model="inherit"` (in `invoke_subagent`) and leave `model` unset in `swarm{action:"add"}` so every explorer, worker, critic, and auditor runs at the active conversation's full model and reasoning effort. Never downgrade workers to `flash` unless the user explicitly asks for cost/speed routing, and remember that under third-party API proxies, built-in `gemini-*` names route via `agy-proxy` to the active provider catalog rather than Google OAuth.
 2. **Scale Parallelism Without Nesting Caps**:
    - When fanning out across many independent files, modules, candidates, or test suites (or running >10 nested stages), prefer `run_workflow` with `parallel()` and `pipeline()` (workflow agents run as independent top-level conversations without the 10-level subagent nesting cap and without an agent count cap unless `with_budget(max_agents=...)` is specified).
    - Use `swarm` (`native_swarm`) when workers need a shared message board to negotiate interfaces (`@name`, `@verifier`), using `workspace:"share"` for concurrent editors on overlapping files.

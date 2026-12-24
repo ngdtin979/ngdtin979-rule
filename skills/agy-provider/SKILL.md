@@ -20,7 +20,8 @@ Use this skill to manage providers (`google` default, `vilao`, and custom OpenAI
      agy provider key-status
      ```
    - Report registered providers, default provider, key status (`configured` or `missing`), proxy state, and `MODELS_COUNT`.
-   - Note: `MODELS_COUNT > 0` from `agy provider key-status <id>` is the real sync verification gate (unlike `agy provider models`, which always mixes `agy`'s builtin catalog).
+   - Note: `MODELS_COUNT > 0` from `agy provider key-status <id>` is the real sync verification gate (unlike `agy provider models`, which always mixes `agy`'s builtin catalog). Under third-party proxies, built-in `gemini-*` names route to the active provider catalog rather than Google OAuth.
+   - When selecting token-priced marketplace models (e.g., on Vilao), verify `supports_tools = true`, `last_test_score >= 80`, `success_rate >= 95%`, `cache_read < input`, and low `min_price_per_request`.
 
 2. **Set or Rotate API Key (`<provider> <key>` or `set-key <provider>`)**:
    - Ensure the pure ASM binary `~/.local/bin/agy` (`%USERPROFILE%\.local\bin\agy.exe` on Windows) is installed. If missing, follow `~/.config/ngdtin979-rule/BOOTSTRAP.md`.

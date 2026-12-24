@@ -139,6 +139,8 @@ s_pro: db "pro", 0
 s_gemini_pfx: db "gemini-", 0
 s_text: db "text", 0
 s_proxy_managed: db "proxy-managed", 0
+k_version: db "version", 0
+s_agy_ver: db AGY_VERSION_STR, 0
 s_err_loopback: db "ERROR: Proxy must bind to loopback only.", 10, 0
 s_err_listen: db "ERROR: Proxy failed to bind http://%s:%d", 10, 0
 s_fmt_banner: db "agy-proxy (%s) listening on http://%s:%d -> %s (%s)", 10, 0
@@ -5033,6 +5035,11 @@ mov rdi, rsp
 mov rsi, rbx
 lea rdx, [rel k_status]
 lea rcx, [rel k_ok]
+call json_obj_set_str
+mov rdi, rsp
+mov rsi, rbx
+lea rdx, [rel k_version]
+lea rcx, [rel s_agy_ver]
 call json_obj_set_str
 mov rdi, rsp
 mov rsi, rbx

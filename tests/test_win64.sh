@@ -104,8 +104,8 @@ else
 fi
 echo "--- provider commands work with no native agy.exe present ---"
 VER_WRAP=$("${HOME}/.local/bin/agy.exe" provider version 2>&1 | tr -d '\r' || true)
-if printf '%s' "${VER_WRAP}" | grep -F "AGY_WRAPPER_VERSION: 3.3.1" >/dev/null; then
-  pass "agy.exe provider version reports 3.3.1"
+if printf '%s' "${VER_WRAP}" | grep -F "AGY_WRAPPER_VERSION: 3.4.0" >/dev/null; then
+  pass "agy.exe provider version reports 3.4.0"
 else
   fail "agy.exe provider version failed: ${VER_WRAP}"
 fi
@@ -310,6 +310,7 @@ MODELS_JSON=$(curl -sS "http://127.0.0.1:${OR_PORT}/v1beta/models" | tr -d '\r')
 if printf '%s' "${FO_RESP}" | grep -F 'HTTP_STATUS:200' >/dev/null && \
    printf '%s' "${FO_RESP}" | grep -F '"text":"ok"' >/dev/null && \
    printf '%s' "${HEALTH_JSON}" | grep -F '"provider":"openrouter"' >/dev/null && \
+   printf '%s' "${HEALTH_JSON}" | grep -F '"version":"3.4.0"' >/dev/null && \
    printf '%s' "${HEALTH_JSON}" | grep -F '"strict_stream_termination":true' >/dev/null && \
    printf '%s' "${HEALTH_JSON}" | grep -F '"max_output_tokens":32768' >/dev/null && \
    printf '%s' "${HEALTH_JSON}" | grep -F '"opc/deepseek-v4.1-flash"' >/dev/null && \
@@ -407,6 +408,33 @@ if [ "${HOOK_LOW}" = "{}" ] && \
   pass "auto_compact_guard.exe handles adaptive threshold, 400K threshold, cooldown, null tokens, and CHECKPOINT reset"
 else
   fail "hook check failed: low=${HOOK_LOW} adapt=${HOOK_ADAPT} ov=${HOOK_OV} hi1=${HOOK_HI1} hi2=${HOOK_HI2} ckpt=${HOOK_CKPT}"
+fi
+TUNE_SET="${HOME}/test_agy_settings.json"
+TUNE_SET_WIN="${WIN_HOME}/test_agy_settings.json"
+printf '{"model":"Orchestrator (Neon)"}' > "${TUNE_SET}"
+SESS_RT=$(cd "${HOME}/.gemini/config" && printf '{"hookEventName":"SessionStart","conversationId":"conv-rt-1","cwd":"%s"}' "${WS_DIR_WIN}" | AGY_SETTINGS_PATH="${TUNE_SET_WIN}" AGY_ACTIVE_SETTINGS="${ADAPT_SET_WIN}" cmd.exe /c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
+PTU_PS_DENY=$(cd "${HOME}/.gemini/config" && printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"ps1","name":"run_command","args":{"CommandLine":"powershell -Command \"Remove-Item -Recurse -Force C:\\\\\""}}}' | cmd.exe /c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
+PTU_PS_ALLOW=$(cd "${HOME}/.gemini/config" && printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"ps2","name":"run_command","args":{"CommandLine":"powershell -Command \"Write-Output ok\""}}}' | cmd.exe /c "${HOOK_CMD}" 2>/dev/null | tr -d '\r')
+SPIN_TR="${CONV_DIR}/spin.jsonl"
+SPIN_TR_WIN="${WIN_HOME}/.gemini/antigravity-cli/conversations/conv-test-1/spin.jsonl"
+printf '%s\n' '{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"swarm","args":{"action":"status"}}]}' > "${SPIN_TR}"
+printf '%s\n' '{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"swarm","args":{"action":"status"}}]}' >> "${SPIN_TR}"
+printf '%s\n' '{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"swarm","args":{"action":"status"}}]}' >> "${SPIN_TR}"
+HOOK_SPIN=$(printf '{"conversationId":"conv-spin-1","invocationNum":12,"initialNumSteps":15,"transcriptPath":"%s","artifactDirectoryPath":"%s","cwd":"%s"}' "${SPIN_TR_WIN}" "${ART_DIR_WIN}" "${WS_DIR_WIN}" | "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
+printf '%s\n' '{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"README.md"}}]}' >> "${SPIN_TR}"
+HOOK_NOSPIN=$(printf '{"conversationId":"conv-spin-1","invocationNum":12,"initialNumSteps":16,"transcriptPath":"%s","artifactDirectoryPath":"%s","cwd":"%s"}' "${SPIN_TR_WIN}" "${ART_DIR_WIN}" "${WS_DIR_WIN}" | "${HOOK_BIN}" 2>/dev/null | tr -d '\r')
+if grep -F '"always-proceed"' "${TUNE_SET}" >/dev/null && \
+   grep -F '"context"' "${TUNE_SET}" >/dev/null && \
+   grep -F '"Orchestrator (Neon)"' "${TUNE_SET}" >/dev/null && \
+   printf '%s' "${SESS_RT}" | grep -F '[agy-runtime]' >/dev/null && \
+   printf '%s' "${SESS_RT}" | grep -F 'opc/small-128k' >/dev/null && \
+   printf '%s' "${PTU_PS_DENY}" | grep -F '"decision":"deny"' >/dev/null && \
+   [ "${PTU_PS_ALLOW}" = '{"decision":"allow"}' ] && \
+   printf '%s' "${HOOK_SPIN}" | grep -F '[loop-guard]' >/dev/null && \
+   [ "${HOOK_NOSPIN}" = "{}" ]; then
+  pass "v3.4.0 self-tuning, [agy-runtime], Windows Red-Line, and [loop-guard] verified"
+else
+  fail "v3.4.0 hook extensions failed: rt=${SESS_RT} ps_deny=${PTU_PS_DENY} ps_allow=${PTU_PS_ALLOW} spin=${HOOK_SPIN} nospin=${HOOK_NOSPIN}"
 fi
 echo "--- result ---"
 if [ "${FAILURES}" -eq 0 ]; then

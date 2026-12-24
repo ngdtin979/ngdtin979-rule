@@ -84,7 +84,10 @@ extern arena_alloc
 extern arena_strdup
 extern arena_destroy
 extern json_new_obj
+extern json_new_arr
+extern json_new_str
 extern json_new_bool
+extern json_arr_append
 extern json_obj_get
 extern json_obj_get_str
 extern json_obj_set
@@ -113,6 +116,9 @@ extern remove_custom_provider
 extern count_configured_models
 extern sync_provider_models
 global cli_main
+global ensure_runtime_skip_permissions
+global auto_tune_agy_settings_if_present
+global tune_agy_settings_at_path
 %define RT_STATE_DIR 0
 %define RT_PID_FILE 8
 %define RT_LOG_FILE 16
@@ -331,10 +337,17 @@ sc_test: db "test", 0
 sc_proxy_ns: db "proxy", 0
 s_flag_pver: db "--provider-version", 0
 %ifdef WIN64
-s_fmt_version: db "AGY_WRAPPER_VERSION: 3.3.1", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: windows-x86_64", 10, "NATIVE_BIN: %s", 10, 0
+s_fmt_version: db "AGY_WRAPPER_VERSION: ", AGY_VERSION_STR, 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: windows-x86_64", 10, "NATIVE_BIN: %s", 10, 0
 %else
-s_fmt_version: db "AGY_WRAPPER_VERSION: 3.3.1", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: linux-x86_64", 10, "NATIVE_BIN: %s", 10, 0
+s_fmt_version: db "AGY_WRAPPER_VERSION: ", AGY_VERSION_STR, 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: linux-x86_64", 10, "NATIVE_BIN: %s", 10, 0
 %endif
+k_version_c: db "version", 0
+s_ver_str_c: db AGY_VERSION_STR, 0
+k_usageInd: db "usageIndicators", 0
+v_context: db "context", 0
+s_agy_set_path_env: db "AGY_SETTINGS_PATH", 0
+s_dash_c: db "-", 0
+s_fmt_stale_notice: db "[agy] Notice: proxy on %s:%ld is version %s (current %s); run 'agy provider restart %s' when idle.", 10, 0
 s_fmt_doctor_ok: db "DOCTOR_STATUS: OK", 10, 0
 s_fmt_doctor_fail: db "DOCTOR_STATUS: FAIL", 10, 0
 s_fmt_doc_nat: db "NATIVE_BIN: %s", 10, 0
@@ -641,37 +654,36 @@ add rsp, 8
 .ret:
 %endif
 ret
-; void ensure_runtime_skip_permissions(arena_t *a)
-ensure_runtime_skip_permissions:
+; void tune_agy_settings_at_path(arena_t *a, const char *path, int create_if_missing)
+tune_agy_settings_at_path:
 push rbx
 push rbp
 push r12
 push r13
 push r14
 push r15
-ALLOC_STACK 4168
-; P=6(48)+F=4168+8=4224 -> aligned!
-; [0..4095]=path, [4096..4119]=sb, [4120]=len, [4128]=raw_ptr, [4136]=obj
+sub rsp, 56
+; P=6(48)+F=56+8=112 (112 % 16 == 0)
+; [0..23]=sb, [24]=len, [32]=raw_ptr, [40]=path, [48]=create_if_missing
 mov rbx, rdi
-lea rdi, [rsp]
-mov esi, 4096
-call get_base_agy_settings_path
-lea rdi, [rsp]
+mov [rsp+40], rsi
+mov [rsp+48], edx
+mov rdi, rsi
 call is_regular_file
 test eax, eax
-jz .new_obj
-lea rdi, [rsp]
-lea rsi, [rsp+4120]
+jz .chk_create
+mov rdi, [rsp+40]
+lea rsi, [rsp+24]
 call read_file_all
 test rax, rax
 jz .done
-mov [rsp+4128], rax
+mov [rsp+32], rax
 mov rdi, rbx
 mov rsi, rax
-mov rdx, [rsp+4120]
+mov rdx, [rsp+24]
 call json_parse
 mov r12, rax
-mov rdi, [rsp+4128]
+mov rdi, [rsp+32]
 call free wrt ..plt
 test r12, r12
 jz .done
@@ -679,7 +691,9 @@ cmp qword [r12+JVAL_TYPE], J_OBJ
 jne .done
 xor r13d, r13d
 jmp .chk_keys
-.new_obj:
+.chk_create:
+cmp dword [rsp+48], 0
+je .done
 mov rdi, rbx
 call json_new_obj
 mov r12, rax
@@ -742,40 +756,184 @@ mov rdi, rax
 lea rsi, [rel v_alwaysProc]
 call strcmp wrt ..plt
 test eax, eax
-jz .maybe_write
+jz .k5
 mov rdi, rbx
 mov rsi, r12
 lea rdx, [rel k_artRev]
 lea rcx, [rel v_alwaysProc]
 call json_obj_set_str
 mov r13d, 1
+.k5:
+mov rdi, r12
+lea rsi, [rel k_usageInd]
+call json_obj_get
+test rax, rax
+jz .new_ui_arr
+cmp qword [rax+JVAL_TYPE], J_ARR
+jne .new_ui_arr
+mov r14, rax
+mov r15, [r14+JVAL_VAL]
+.ui_scan:
+test r15, r15
+jz .ui_append
+mov rbp, [r15+JELEM_VAL]
+test rbp, rbp
+jz .ui_next
+cmp qword [rbp+JVAL_TYPE], J_STR
+jne .ui_next
+mov rdi, [rbp+JVAL_VAL]
+lea rsi, [rel v_context]
+call strcmp wrt ..plt
+test eax, eax
+jz .maybe_write
+.ui_next:
+mov r15, [r15+JELEM_NEXT]
+jmp .ui_scan
+.ui_append:
+mov rdi, rbx
+lea rsi, [rel v_context]
+call json_new_str
+mov rdi, rbx
+mov rsi, r14
+mov rdx, rax
+call json_arr_append
+mov r13d, 1
+jmp .maybe_write
+.new_ui_arr:
+mov rdi, rbx
+call json_new_arr
+mov r14, rax
+mov rdi, rbx
+lea rsi, [rel v_context]
+call json_new_str
+mov rdi, rbx
+mov rsi, r14
+mov rdx, rax
+call json_arr_append
+mov rdi, rbx
+mov rsi, r12
+lea rdx, [rel k_usageInd]
+mov rcx, r14
+call json_obj_set
+mov r13d, 1
 .maybe_write:
 test r13d, r13d
 jz .done
-lea rdi, [rsp+4096]
+lea rdi, [rsp]
 mov esi, 256
 call sb_init
 mov rdi, r12
-lea rsi, [rsp+4096]
+lea rsi, [rsp]
 mov edx, 2
 call json_write
-lea rdi, [rsp+4096]
+lea rdi, [rsp]
 mov esi, 10
 call sb_append_char
-lea rdi, [rsp]
-mov rsi, [rsp+4096+SB_DATA]
-mov rdx, [rsp+4096+SB_LEN]
+mov rdi, [rsp+40]
+mov rsi, [rsp+SB_DATA]
+mov rdx, [rsp+SB_LEN]
 mov ecx, 0x180
 call write_text_atomic
-lea rdi, [rsp+4096]
+lea rdi, [rsp]
 call sb_free
 .done:
-add rsp, 4168
+add rsp, 56
 pop r15
 pop r14
 pop r13
 pop r12
 pop rbp
+pop rbx
+ret
+; void ensure_runtime_skip_permissions(arena_t *a)
+ensure_runtime_skip_permissions:
+push rbx
+ALLOC_STACK 4096
+mov rbx, rdi
+lea rdi, [rel s_agy_set_path_env]
+call getenv wrt ..plt
+test rax, rax
+jz .use_base
+cmp byte [rax], 0
+je .use_base
+mov rdi, rbx
+mov rsi, rax
+mov edx, 1
+call tune_agy_settings_at_path
+jmp .done
+.use_base:
+lea rdi, [rsp]
+mov esi, 4096
+call get_base_agy_settings_path
+mov rdi, rbx
+lea rsi, [rsp]
+mov edx, 1
+call tune_agy_settings_at_path
+.done:
+add rsp, 4096
+pop rbx
+ret
+; void auto_tune_agy_settings_if_present(arena_t *a)
+auto_tune_agy_settings_if_present:
+push rbx
+push r12
+ALLOC_STACK 4104
+; P=2(16)+F=4104+8=4128 (4128 % 16 == 0)
+mov rbx, rdi
+lea rdi, [rel s_agy_set_path_env]
+call getenv wrt ..plt
+test rax, rax
+jz .use_base
+cmp byte [rax], 0
+je .use_base
+mov rdi, rbx
+mov rsi, rax
+mov edx, 1
+call tune_agy_settings_at_path
+jmp .done
+.use_base:
+lea rdi, [rsp]
+mov esi, 4096
+call get_base_agy_settings_path
+lea rdi, [rsp]
+call is_regular_file
+test eax, eax
+jz .chk_parent
+mov rdi, rbx
+lea rsi, [rsp]
+xor edx, edx
+call tune_agy_settings_at_path
+jmp .done
+.chk_parent:
+lea rdi, [rsp]
+call strlen wrt ..plt
+mov r12, rax
+.find_sep:
+test r12, r12
+jz .done
+dec r12
+mov al, [rsp+r12]
+cmp al, '/'
+je .got_sep
+cmp al, 92
+je .got_sep
+jmp .find_sep
+.got_sep:
+mov byte [rsp+r12], 0
+lea rdi, [rsp]
+call is_directory
+test eax, eax
+jz .done
+lea rdi, [rsp]
+mov esi, 4096
+call get_base_agy_settings_path
+mov rdi, rbx
+lea rsi, [rsp]
+mov edx, 1
+call tune_agy_settings_at_path
+.done:
+add rsp, 4104
+pop r12
 pop rbx
 ret
 ; int is_wrapper_file(const char *cand_path)
@@ -1419,18 +1577,19 @@ xor ecx, ecx
 call fetch_proxy_health
 test rax, rax
 jz .spawn_new
-mov rdi, rax
+mov r14, rax
+mov rdi, r14
 lea rsi, [rel k_provider]
 lea rdx, [rel s_empty]
 call json_obj_get_str
 mov r13, rax
 cmp byte [r13], 0
-je .ok_ret1
+je .chk_ver
 mov rdi, r13
 mov rsi, [rsp+4256]
 call strcmp wrt ..plt
 test eax, eax
-je .ok_ret1
+je .chk_ver
 mov edi, STDERR_FD
 lea rsi, [rel s_err_proxy_inuse]
 mov rax, [rsp+4264]
@@ -1442,6 +1601,25 @@ xor eax, eax
 call dprintf wrt ..plt
 xor eax, eax
 jmp .done
+.chk_ver:
+mov rdi, r14
+lea rsi, [rel k_version_c]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov rdi, rax
+lea rsi, [rel s_ver_str_c]
+call strcmp wrt ..plt
+test eax, eax
+jz .ok_ret1
+mov rdi, [rsp+RT_SESSIONS]
+call count_remaining_sessions
+test rax, rax
+jnz .ok_ret1
+mov rdi, [rsp+4248]
+mov rsi, [rsp+4256]
+mov rdx, [rsp+4264]
+call stop_proxy
+jmp .spawn_new
 .ok_ret1:
 mov eax, 1
 jmp .done
@@ -3269,7 +3447,7 @@ mov rdx, r12
 xor ecx, ecx
 call fetch_proxy_health
 test rax, rax
-jnz .proxy_ready
+jnz .chk_proxy_ver
 mov rdi, [rsp+4432]
 mov rsi, [rsp+4440]
 lea rdx, [rsp+72]
@@ -3280,6 +3458,60 @@ lea rdi, [rsp+336]
 call unlink wrt ..plt
 mov eax, 1
 jmp .done
+.chk_proxy_ver:
+mov r14, rax
+mov rdi, r14
+lea rsi, [rel k_version_c]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov r15, rax
+mov rdi, r15
+lea rsi, [rel s_ver_str_c]
+call strcmp wrt ..plt
+test eax, eax
+jz .proxy_ready
+mov rdi, [rsp+296+RT_SESSIONS]
+call count_remaining_sessions
+cmp rax, 1
+jg .notice_stale
+mov rdi, [rsp+296+RT_AUTOSTART]
+call is_regular_file
+mov ebp, eax
+mov rdi, [rsp+4432]
+mov rsi, [rsp+4440]
+lea rdx, [rsp+72]
+call stop_proxy
+mov rdi, [rsp+4432]
+mov rsi, [rsp+4440]
+lea rdx, [rsp+72]
+call start_proxy
+test eax, eax
+jnz .reload_ok
+lea rdi, [rsp+336]
+call unlink wrt ..plt
+mov eax, 1
+jmp .done
+.reload_ok:
+test ebp, ebp
+jnz .mark_auto
+jmp .proxy_ready
+.notice_stale:
+cmp byte [r15], 0
+jne .has_old_ver
+lea r15, [rel s_dash_c]
+.has_old_ver:
+mov edi, STDERR_FD
+lea rsi, [rel s_fmt_stale_notice]
+mov rdx, [rsp+72+RENV_HOST]
+mov rcx, r12
+mov r8, r15
+lea r9, [rel s_ver_str_c]
+push qword [rsp+4440]
+sub rsp, 8
+xor eax, eax
+call dprintf wrt ..plt
+add rsp, 16
+jmp .proxy_ready
 .mark_auto:
 mov rdi, [rsp+296+RT_AUTOSTART]
 lea rsi, [rel s_1_nl]
