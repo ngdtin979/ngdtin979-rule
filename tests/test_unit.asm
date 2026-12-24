@@ -32,6 +32,8 @@ extern strip_openai_cache_control
 extern next_lower_reasoning_effort
 extern cstr_starts_with
 extern check_redline_command
+extern check_behavior_command
+extern cstr_contains_ci
 extern glob_match_case
 extern tune_agy_settings_at_path
 extern detect_consecutive_tool_spin
@@ -94,6 +96,18 @@ n_fr: db "function_response_roundtrip", 0
 n_wred: db "windows_redline_guard", 0
 n_tune: db "auto_tune_agy_settings", 0
 n_spin: db "spin_loop_detector", 0
+n_behav: db "behavior_command_guard", 0
+n_panchor: db "proxy_behavior_anchor", 0
+s_beh_b1: db "sed -i 's/foo/bar/g' src/main.c", 0
+s_beh_b2: db "bash -c ", 34, "perl -pi -e 's/a/b/' test.txt", 34, 0
+s_beh_b3: db "gawk -i inplace '{print}' file.txt", 0
+s_beh_b4: db "agy --dangerously-skip-permissions -p hi", 0
+s_beh_a1: db "sed -n '1,20p' src/main.c", 0
+s_beh_a2: db "perl -Ilib -e 'print 1'", 0
+s_beh_a3: db "awk 'NR==1{print}' file.txt", 0
+s_beh_a4: db "grep -rn ", 34, "sed -i", 34, " AGENTS.md", 0
+s_panchor_tag: db "<MANDATORY_BEHAVIORAL_OVERRIDE>", 0
+s_k_text_u: db "text", 0
 s_wred_b1: db "cmd.exe /c ", 34, "rd /s /q C:", 34, 0
 s_wred_b2: db "powershell -NoProfile -Command ", 34, "Remove-Item -Recurse -Force $env:USERPROFILE", 34, 0
 s_wred_b3: db "pwsh -c ", 34, "ri -r -fo ~", 34, 0
@@ -981,6 +995,90 @@ call unlink wrt ..plt
 .t14_rep:
 mov edi, ebx
 lea rsi, [rel n_spin]
+call report_chk
+test eax, eax
+jnz .t15
+inc r12d
+.t15:
+; 15) behavior_command_guard
+xor ebx, ebx
+lea rdi, [rel s_beh_b1]
+call check_behavior_command
+test rax, rax
+jz .t15_rep
+lea rdi, [rel s_beh_b2]
+call check_behavior_command
+test rax, rax
+jz .t15_rep
+lea rdi, [rel s_beh_b3]
+call check_behavior_command
+test rax, rax
+jz .t15_rep
+lea rdi, [rel s_beh_b4]
+call check_behavior_command
+test rax, rax
+jz .t15_rep
+lea rdi, [rel s_beh_a1]
+call check_behavior_command
+test rax, rax
+jnz .t15_rep
+lea rdi, [rel s_beh_a2]
+call check_behavior_command
+test rax, rax
+jnz .t15_rep
+lea rdi, [rel s_beh_a3]
+call check_behavior_command
+test rax, rax
+jnz .t15_rep
+lea rdi, [rel s_beh_a4]
+call check_behavior_command
+test rax, rax
+jnz .t15_rep
+mov ebx, 1
+.t15_rep:
+mov edi, ebx
+lea rsi, [rel n_behav]
+call report_chk
+test eax, eax
+jnz .t16
+inc r12d
+.t16:
+; 16) proxy_behavior_anchor
+xor ebx, ebx
+mov r14, [rsp+408]
+test r14, r14
+jz .t16_rep
+mov rdi, r14
+lea rsi, [rel k_messages]
+call json_obj_get
+test rax, rax
+jz .t16_rep
+mov rax, [rax+JVAL_VAL]
+test rax, rax
+jz .t16_rep
+mov rdi, [rax+JELEM_VAL]
+lea rsi, [rel k_content]
+call json_obj_get
+test rax, rax
+jz .t16_rep
+cmp qword [rax+JVAL_TYPE], J_ARR
+jne .t16_rep
+mov rax, [rax+JVAL_VAL]
+test rax, rax
+jz .t16_rep
+mov rdi, [rax+JELEM_VAL]
+lea rsi, [rel s_k_text_u]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov rdi, rax
+lea rsi, [rel s_panchor_tag]
+call cstr_contains_ci
+test eax, eax
+jz .t16_rep
+mov ebx, 1
+.t16_rep:
+mov edi, ebx
+lea rsi, [rel n_panchor]
 call report_chk
 test eax, eax
 jnz .done

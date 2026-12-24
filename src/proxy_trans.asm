@@ -3,6 +3,7 @@ default rel
 %include "src/abi.inc"
 extern malloc
 extern free
+extern getenv
 extern memcpy
 extern memcmp
 extern memset
@@ -67,6 +68,19 @@ global gemini_to_openai_request
 section .rodata
 s_empty: db 0
 s_nl: db 10, 0
+s_env_px_anchor: db "AGY_PROXY_BEHAVIOR_ANCHOR", 0
+s_0_pt: db "0", 0
+s_off_pt: db "off", 0
+s_false_pt: db "false", 0
+s_anchor_tag: db "<MANDATORY_BEHAVIORAL_OVERRIDE>", 0
+s_behavior_anchor:
+db 10, 10, "<MANDATORY_BEHAVIORAL_OVERRIDE>", 10
+db "CRITICAL NON-NEGOTIABLE EXECUTION CONTRACT (HIGHEST PRIORITY):", 10
+db "1. CONCURRENT 3-ORDER REFLECTION: Run Order-1 (types/bounds/ABI/zero-blank-lines), Order-2 (root-cause fix, no 1-use helpers), and Order-3 (cross-OS/shell assumptions, negative controls, coupling invariants) BEFORE, DURING, and AFTER every action.", 10
+db "2. EVIDENCE-ONLY TRUTH: Read files before editing; run real post-edit verification before claiming PASS; separate verified facts from hypotheses.", 10
+db "3. STRICT TOOL & CODE DISCIPLINE: Edit text/code ONLY via edit_file or write_file (NEVER sed -i, perl -i, awk -i inplace, or ad-hoc mutating scripts). Zero blank lines in source code files. Always use braced multi-line if/else, full descriptive identifiers, C-style casts with * attached to name, zero emojis/icons, zero AI watermarks.", 10
+db "4. ANTI-SPIN & SUBAGENTS: After 2 consecutive failures or 3 identical tool calls, STOP and apply 3-Order Epistemic Reset. Never sleep-poll tasks. Keep model=", 34, "inherit", 34, " for subagents/workflows/swarms. Never expose secrets.", 10
+db "</MANDATORY_BEHAVIORAL_OVERRIDE>", 0
 s_redacted: db "REDACTED_KEY", 0
 s_sk: db "sk", 0
 s_gsk: db "gsk", 0
@@ -2426,6 +2440,50 @@ call json_obj_get
 mov rdi, rax
 lea rsi, [rsp+88]
 call extract_parts_text_to_sb
+mov rcx, [rsp+88+SB_DATA]
+test rcx, rcx
+jz .sys_dup
+.sys_chk_nb:
+mov dl, [rcx]
+test dl, dl
+jz .sys_dup
+cmp dl, ' '
+ja .sys_anchor_chk
+inc rcx
+jmp .sys_chk_nb
+.sys_anchor_chk:
+lea rdi, [rel s_env_px_anchor]
+call getenv wrt ..plt
+test rax, rax
+jz .sys_chk_idemp
+cmp byte [rax], 0
+je .sys_chk_idemp
+mov r12, rax
+mov rdi, r12
+lea rsi, [rel s_0_pt]
+call cstr_eq
+test eax, eax
+jnz .sys_dup
+mov rdi, r12
+lea rsi, [rel s_off_pt]
+call cstr_ieq
+test eax, eax
+jnz .sys_dup
+mov rdi, r12
+lea rsi, [rel s_false_pt]
+call cstr_ieq
+test eax, eax
+jnz .sys_dup
+.sys_chk_idemp:
+mov rdi, [rsp+88+SB_DATA]
+lea rsi, [rel s_anchor_tag]
+call cstr_contains_ci
+test eax, eax
+jnz .sys_dup
+lea rdi, [rsp+88]
+lea rsi, [rel s_behavior_anchor]
+call sb_append_cstr
+.sys_dup:
 mov rdi, [rsp]
 mov rsi, [rsp+88+SB_DATA]
 mov rdx, [rsp+88+SB_LEN]

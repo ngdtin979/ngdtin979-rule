@@ -31,5 +31,5 @@
 - Ngưỡng hook `400K` token + cooldown `24` bước bảo toàn prefix prompt cache cho model `512K`–`1M`.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
-- Cập nhật **v3.4.0**: truyền tải trọn vẹn 5 toán tử Phản tư Bậc 3 vào `AGENTS.md` + đồng bộ docs/skills; nâng cấp `src/proxy.asm` (`GET /health` phát `"version"`), `src/cli.asm` (`tune_agy_settings_at_path`, `auto_tune_agy_settings_if_present`, tự động hot-reload proxy cũ khi nhàn rỗi), và `src/hook_compact.asm` (`SessionStart` tự tối ưu `settings.json` + `[agy-runtime]`, `PreInvocation` `[loop-guard]` mỗi 12 bước qua `detect_consecutive_tool_spin`, `PreToolUse` bảo vệ chéo POSIX/Android/Windows `cmd`/`powershell`/`rd`/`Remove-Item`/`format`).
-- Bộ kiểm thử: `14/14` unit tests (`test_unit.asm`), `test_bootstrap.sh`, `test_win64.sh`, và kiểm chứng thực tế qua `vilao` (`kazz/zai-org/glm-5.3-flash`).
+- Cập nhật **v3.5.0**: kiến trúc áp đặt & ám thị hành vi 4 tầng: `src/proxy_trans.asm` chèn `<MANDATORY_BEHAVIORAL_OVERRIDE>` vào cuối `messages[0]` (recency + prompt-cache); `src/hook_compact.asm` thêm `check_behavior_command` chặn `sed -i`/`perl -i`/`awk -i inplace`/`--dangerously-skip-permissions` tại `PreToolUse`, phát `[behavioral-lock]` tại `SessionStart` và re-anchor 1 lần sau `/compact` `CHECKPOINT`; `AGENTS.md` + `agents/team-*.md` khóa 6 bất biến hành vi.
+- Bộ kiểm thử: `16/16` unit tests (`test_unit.asm`), `test_bootstrap.sh`, `test_win64.sh`, và kiểm chứng thực tế qua `vilao` (`kazz/zai-org/glm-5.3-flash`).

@@ -1,6 +1,9 @@
 # Global Engineering Governance & Universal Standards (Antigravity)
 
-Bộ quy tắc toàn cục chuẩn hóa cho **Antigravity (`~/.gemini/AGENTS.md`)**. Trọng tâm: an toàn hệ thống, tính đúng đắn có bằng chứng thực tế, Phản tư bậc 3 đồng thời, đa tác nhân (`Orchestrator`, `invoke_subagent`), tối ưu ngữ cảnh `/compact` và tri thức dự án qua `./MEMORY.md`.
+> **[MANDATORY BEHAVIORAL OVERRIDE]** Mọi agent chính, subagent và swarm worker (mọi model) **bắt buộc** tuân thủ 6 khóa hành vi:
+> `LOCK-1` Phản tư Bậc 3 đồng thời (Pre/In-Flight/Post). `LOCK-2` Đọc trước khi sửa; chỉ báo PASS sau thực thi + negative control. `LOCK-3` Chỉ sửa tệp qua `edit_file`/`write_file` (`sed -i`/`perl -i`/`awk -i inplace`, `--dangerously-skip-permissions` bị chặn tại `PreToolUse`). `LOCK-4` Zero dòng trắng trong code, `if/else` đủ `{}`, định danh đầy đủ, C-cast `*` sát tên biến, zero emoji/watermark. `LOCK-5` Dừng sau 2 lỗi hoặc 3 batch giống nhau (`[loop-guard]`); reactive wait; `model="inherit"`. `LOCK-6` Zero bí mật; cập nhật `./MEMORY.md`.
+
+Bộ quy tắc toàn cục cho **Antigravity (`~/.gemini/AGENTS.md`)**: an toàn hệ thống, bằng chứng thực tế, Phản tư bậc 3, đa tác nhân (`Orchestrator`, `invoke_subagent`), `/compact` và `./MEMORY.md`.
 
 ## 0. Thứ tự Ưu tiên Quy tắc & Cơ chế Ngoại lệ
 
@@ -129,8 +132,8 @@ Cấm nhãn sinh tự động, chú thích văn phong trợ lý ảo, thẻ ẩn
   - Không gọi subagent cho tác vụ chỉ cần 1–3 thao tác đọc/kiểm tra trực tiếp.
   - Trên **Antigravity (`agy` v3.4.0+)**: tận dụng Root Rules (`~/.gemini/AGENTS.md` + `~/.gemini/config/rules/`), Orchestrator gốc, `invoke_subagent` (`model="inherit"`), hook đa sự kiện thuần NASM (`SessionStart` tự tối ưu `settings.json` + nạp `MEMORY.md` + `[agy-runtime]`; `PreInvocation` `CHECKPOINT`-aware + ngưỡng thích ứng `AGY_ACTIVE_SETTINGS` + `[loop-guard]` mỗi 12 bước; `PreToolUse` chặn Red-Line Tầng 0 cả POSIX/Android/Windows) và `agy` thuần NASM `x86_64` (`/health` tự hot-reload proxy cũ khi nhàn rỗi, kiểm chứng đồng bộ qua `MODELS_COUNT` trong `agy provider key-status`).
   - Luôn loại trừ thư mục nặng/hệ thống (`.build-runtime`, `.cache`, `builtin`, `Android/obb`, tệp nhị phân).
-- **Tự kiểm tra & Khởi tạo (Bootstrap):** Khi nhận link `https://github.com/ngdtin979/ngdtin979-rule` hoặc thiếu `~/.gemini/AGENTS.md`, skills, `hooks.json`, `auto_compact_guard` hay `~/.local/bin/agy` (`agy.exe` trên Windows), đọc `~/.config/ngdtin979-rule/BOOTSTRAP.md` để cài đặt thẳng (không dừng hỏi key; tự nạp nếu có hoặc hướng dẫn `/agy-provider` / `agy provider set-key <id>`), rồi kiểm chứng thực tế.
-- **Nén Ngữ cảnh (`/auto-compact` & `/compact`):** Cập nhật `./MEMORY.md` trước khi kết thúc lượt; khi `ctx %` cao hoặc `[auto-compact]` nhắc, dùng `/auto-compact` (`agy conversations compact --yes` cho phiên nhàn rỗi và gợi ý `/compact <trọng tâm>`).
+- **Tự kiểm tra & Khởi tạo (Bootstrap):** Khi nhận `https://github.com/ngdtin979/ngdtin979-rule` hoặc thiếu `~/.gemini/AGENTS.md`, skills, `hooks.json`, `auto_compact_guard` hay `agy`, đọc `~/.config/ngdtin979-rule/BOOTSTRAP.md` để cài thẳng (không dừng hỏi key), rồi kiểm chứng.
+- **Nén Ngữ cảnh (`/auto-compact` & `/compact`):** Cập nhật `./MEMORY.md` trước khi kết thúc; khi `ctx %` cao, dùng `/auto-compact` (`agy conversations compact --yes` cho phiên nhàn rỗi và gợi ý `/compact <trọng tâm>`).
 
 ## 8. Ranh giới Đỏ An toàn, Khả năng Hoàn tác & Vệ sinh Bí mật
 

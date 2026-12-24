@@ -45,6 +45,7 @@ extern json_parse
 extern json_write
 global hook_compact_main
 global check_redline_command
+global check_behavior_command
 global detect_consecutive_tool_spin
 section .rodata
 s_empty_json: db "{}", 0
@@ -57,6 +58,10 @@ s_env_mem_prime: db "AGY_HOOK_MEMORY_PRIME", 0
 s_env_auto_tune: db "AGY_HOOK_AUTO_TUNE", 0
 s_env_rt_prime: db "AGY_HOOK_RUNTIME_PRIME", 0
 s_env_loop_guard: db "AGY_HOOK_LOOP_GUARD", 0
+s_env_behav_guard: db "AGY_HOOK_BEHAVIOR_GUARD", 0
+s_env_behav_imprint: db "AGY_HOOK_BEHAVIOR_IMPRINT", 0
+s_behav_lock_sess: db "[behavioral-lock] MANDATORY OVERRIDE (~/.gemini/AGENTS.md): Execute concurrent 3-Order Reflection (Pre/In-Flight/Post). Read before editing; prove with real execution + negative controls before claiming PASS. Edit files ONLY via edit_file/write_file (sed -i, perl -i, awk -i inplace are hard-blocked; zero blank lines in code; braced multi-line if/else; C-style casts with * on name; zero emojis/AI watermarks; zero secrets). On 2 failures or identical outputs, trigger 3-Order Epistemic Reset; keep model=", 34, "inherit", 34, " for subagents.", 0
+s_behav_lock_ckpt: db "[behavioral-lock] Post-compaction re-anchor: ~/.gemini/AGENTS.md remains NON-NEGOTIABLE. Maintain concurrent 3-Order Reflection, read/verify reality with negative controls, edit files ONLY via edit_file/write_file (zero blank lines in code, C-style casts with * on name, zero emojis/AI watermarks, zero secrets), and keep model=", 34, "inherit", 34, " for subagents.", 0
 s_k_event: db "hookEventName", 0
 s_ev_pretool: db "PreToolUse", 0
 s_ev_sess: db "SessionStart", 0
@@ -116,6 +121,21 @@ s_rsn_dd: db "Blocked by T0 Red-Line guard: dd writing directly to a raw block d
 s_rsn_pm: db "Blocked by T0 Red-Line guard: destructive package operation on protected Android system/Shizuku package.", 0
 s_rsn_win_rm: db "Blocked by T0 Red-Line guard: recursive Windows delete targeting drive root, home, or system directory.", 0
 s_rsn_win_fmt: db "Blocked by T0 Red-Line guard: disk format targeting a drive letter.", 0
+s_rsn_behav_edit: db "[MANDATORY-BEHAVIOR] Blocked ad-hoc in-place file mutation (sed -i / perl -i / awk -i inplace). Root Rules Section 7 strictly requires using edit_file or write_file for all text and source code edits.", 0
+s_rsn_behav_skip: db "[MANDATORY-BEHAVIOR] Blocked --dangerously-skip-permissions. Runtime skip-permissions is already enforced via settings.json (toolPermission: always-proceed).", 0
+s_v_sed: db "sed", 0
+s_v_gsed: db "gsed", 0
+s_v_perl: db "perl", 0
+s_v_awk: db "awk", 0
+s_v_gawk: db "gawk", 0
+s_v_agy: db "agy", 0
+s_f_inplace: db "--in-place", 0
+s_f_e_short: db "-e", 0
+s_f_f_short: db "-f", 0
+s_f_i_short: db "-i", 0
+s_f_iinplace: db "-iinplace", 0
+s_w_inplace: db "inplace", 0
+s_f_dskip: db "--dangerously-skip-permissions", 0
 s_v_rm: db "rm", 0
 s_v_mkfs: db "mkfs", 0
 s_v_mkfs_dot: db "mkfs.", 0
@@ -406,14 +426,15 @@ push r12
 push r13
 push r14
 push r15
-ALLOC_STACK 6792
-; P=6(48)+F=6792+8=6848 (6848 % 16 == 0)
+ALLOC_STACK 6808
+; P=6(48)+F=6808+8=6864 (6864 % 16 == 0)
 ; [0..31]=shadow, [32]=ptr, [40]=end, [48]=depth, [56]=cur, [64]=seg_start, [72]=seg_end
-; [80..591]=tok_ptrs (64*8=512B), [592..4687]=tok_buf (4096B), [4688..6727]=unq_buf (2040B), [6728..6791]=verb_buf(64B)
+; [80..591]=tok_ptrs (64*8=512B), [592..4687]=tok_buf (4096B), [4688..6727]=unq_buf (2040B), [6728..6791]=verb_buf(64B), [6792]=enforce_behav
 mov [rsp+32], rdi
 add rsi, rdi
 mov [rsp+40], rsi
 mov [rsp+48], edx
+mov [rsp+6792], ecx
 cmp edx, 4
 jg .ret_null
 mov [rsp+56], rdi
@@ -736,6 +757,7 @@ lea rdi, [rsp+4688]
 mov rsi, rax
 mov edx, [rsp+48]
 inc edx
+mov ecx, [rsp+6792]
 call check_redline_span
 test rax, rax
 jnz .ret_reason
@@ -790,6 +812,7 @@ lea rdi, [rsp+4688]
 mov rsi, rax
 mov edx, [rsp+48]
 inc edx
+mov ecx, [rsp+6792]
 call check_redline_span
 test rax, rax
 jnz .ret_reason
@@ -826,6 +849,7 @@ lea rdi, [rsp+4688]
 mov rsi, r13
 mov edx, [rsp+48]
 inc edx
+mov ecx, [rsp+6792]
 call check_redline_span
 test rax, rax
 jnz .ret_reason
@@ -885,6 +909,8 @@ jmp .ps_scan
 .ps_at:
 jmp .adb_shell_at
 .chk_verbs:
+test dword [rsp+6792], 1
+jz .chk_behav_verbs
 ; verb basename is in rbp, first arg index is ebx+1
 mov rdi, rbp
 lea rsi, [rel s_v_rm]
@@ -957,6 +983,39 @@ lea rsi, [rel s_v_format_com]
 call strcmp wrt ..plt
 test eax, eax
 je .handle_format
+.chk_behav_verbs:
+test dword [rsp+6792], 2
+jz .next_seg
+mov rdi, rbp
+lea rsi, [rel s_v_sed]
+call strcmp wrt ..plt
+test eax, eax
+je .handle_sed
+mov rdi, rbp
+lea rsi, [rel s_v_gsed]
+call strcmp wrt ..plt
+test eax, eax
+je .handle_sed
+mov rdi, rbp
+lea rsi, [rel s_v_perl]
+call strcmp wrt ..plt
+test eax, eax
+je .handle_perl
+mov rdi, rbp
+lea rsi, [rel s_v_awk]
+call strcmp wrt ..plt
+test eax, eax
+je .handle_awk
+mov rdi, rbp
+lea rsi, [rel s_v_gawk]
+call strcmp wrt ..plt
+test eax, eax
+je .handle_awk
+mov rdi, rbp
+lea rsi, [rel s_v_agy]
+call strcmp wrt ..plt
+test eax, eax
+je .handle_agy_flag
 jmp .next_seg
 .handle_rm:
 xor r13d, r13d
@@ -1256,10 +1315,143 @@ jmp .ret_reason
 .ret_win_fmt_deny:
 lea rax, [rel s_rsn_win_fmt]
 jmp .ret_reason
+.handle_sed:
+lea r12d, [ebx+1]
+.sed_scan:
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_f_dd]
+call strcmp wrt ..plt
+test eax, eax
+je .next_seg
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_f_e_short]
+call strcmp wrt ..plt
+test eax, eax
+je .sed_skip2
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_f_f_short]
+call strcmp wrt ..plt
+test eax, eax
+je .sed_skip2
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_f_inplace]
+call cstr_starts_with
+test eax, eax
+jnz .ret_behav_edit
+mov rdi, [rsp+80+r12*8]
+cmp byte [rdi], '-'
+jne .sed_next
+cmp byte [rdi+1], '-'
+je .sed_next
+inc rdi
+.sed_ch:
+mov al, [rdi]
+test al, al
+jz .sed_next
+cmp al, 'i'
+je .ret_behav_edit
+cmp al, 'e'
+je .sed_next
+cmp al, 'f'
+je .sed_next
+inc rdi
+jmp .sed_ch
+.sed_skip2:
+add r12d, 2
+jmp .sed_scan
+.sed_next:
+inc r12d
+jmp .sed_scan
+.handle_perl:
+lea r12d, [ebx+1]
+.perl_scan:
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+cmp byte [rdi], '-'
+jne .next_seg
+lea rsi, [rel s_f_dd]
+call strcmp wrt ..plt
+test eax, eax
+je .next_seg
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_f_e_short]
+call cstr_ieq
+test eax, eax
+jnz .next_seg
+mov rdi, [rsp+80+r12*8]
+cmp byte [rdi+1], '-'
+je .perl_next
+cmp byte [rdi+1], 'I'
+je .perl_next
+inc rdi
+.perl_ch:
+mov al, [rdi]
+test al, al
+jz .perl_next
+cmp al, 'i'
+je .ret_behav_edit
+cmp al, 'e'
+je .perl_next
+cmp al, 'E'
+je .perl_next
+inc rdi
+jmp .perl_ch
+.perl_next:
+inc r12d
+jmp .perl_scan
+.handle_awk:
+lea r12d, [ebx+1]
+.awk_scan:
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+cmp byte [rdi], '-'
+jne .next_seg
+lea rsi, [rel s_f_iinplace]
+call strcmp wrt ..plt
+test eax, eax
+je .ret_behav_edit
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_f_i_short]
+call strcmp wrt ..plt
+test eax, eax
+jne .awk_next
+lea eax, [r12d+1]
+cmp eax, r14d
+jge .next_seg
+mov rdi, [rsp+80+rax*8]
+lea rsi, [rel s_w_inplace]
+call strcmp wrt ..plt
+test eax, eax
+je .ret_behav_edit
+.awk_next:
+inc r12d
+jmp .awk_scan
+.handle_agy_flag:
+lea r12d, [ebx+1]
+.agy_scan:
+cmp r12d, r14d
+jge .next_seg
+mov rdi, [rsp+80+r12*8]
+lea rsi, [rel s_f_dskip]
+call strcmp wrt ..plt
+test eax, eax
+je .ret_behav_skip
+inc r12d
+jmp .agy_scan
+.ret_behav_edit:
+lea rax, [rel s_rsn_behav_edit]
+jmp .ret_reason
+.ret_behav_skip:
+lea rax, [rel s_rsn_behav_skip]
+jmp .ret_reason
 .ret_null:
 xor eax, eax
 .ret_reason:
-add rsp, 6792
+add rsp, 6808
 pop r15
 pop r14
 pop r13
@@ -1279,6 +1471,27 @@ call strlen wrt ..plt
 mov rdi, rbx
 mov rsi, rax
 xor edx, edx
+mov ecx, 1
+call check_redline_span
+pop rbx
+ret
+.null:
+xor eax, eax
+pop rbx
+ret
+; const char *check_behavior_command(const char *cmd)
+check_behavior_command:
+push rbx
+test rdi, rdi
+jz .null
+cmp byte [rdi], 0
+je .null
+mov rbx, rdi
+call strlen wrt ..plt
+mov rdi, rbx
+mov rsi, rax
+xor edx, edx
+mov ecx, 2
 call check_redline_span
 pop rbx
 ret
@@ -2068,10 +2281,6 @@ test rax, rax
 jnz .handle_pretool
 jmp .handle_preinv
 .handle_pretool:
-lea rdi, [rel s_env_redline]
-call is_env_disabled
-test eax, eax
-jnz .emit_allow
 mov rdi, rbx
 lea rsi, [rel s_k_toolcall]
 call json_obj_get
@@ -2100,10 +2309,25 @@ mov rdi, rax
 lea rsi, [rel s_k_cmdline]
 lea rdx, [rel s_empty_str]
 call json_obj_get_str
-mov rdi, rax
+mov r14, rax
+lea rdi, [rel s_env_redline]
+call is_env_disabled
+test eax, eax
+jnz .chk_behav_ptu
+mov rdi, r14
 call check_redline_command
 test rax, rax
+jnz .deny_ptu
+.chk_behav_ptu:
+lea rdi, [rel s_env_behav_guard]
+call is_env_disabled
+test eax, eax
+jnz .emit_allow
+mov rdi, r14
+call check_behavior_command
+test rax, rax
 jz .emit_allow
+.deny_ptu:
 mov r12, rax
 lea rdi, [rsp+24]
 call json_new_obj
@@ -2135,12 +2359,20 @@ jmp .write_stdout
 lea rdi, [rel s_env_auto_tune]
 call is_env_disabled
 test eax, eax
-jnz .sess_mem_chk
+jnz .sess_behav_chk
 lea rdi, [rsp+24]
 call auto_tune_agy_settings_if_present
-.sess_mem_chk:
+.sess_behav_chk:
 lea rdi, [rsp+56]
 call sb_reset
+lea rdi, [rel s_env_behav_imprint]
+call is_env_disabled
+test eax, eax
+jnz .sess_mem_chk
+lea rdi, [rsp+56]
+lea rsi, [rel s_behav_lock_sess]
+call sb_append_cstr
+.sess_mem_chk:
 lea rdi, [rel s_env_mem_prime]
 call is_env_disabled
 test eax, eax
@@ -2178,6 +2410,12 @@ mov esi, 512
 lea rcx, [rsp+568]
 xor eax, eax
 call snprintf wrt ..plt
+cmp qword [rsp+56+SB_LEN], 0
+je .sess_app_mem
+lea rdi, [rsp+56]
+mov esi, 10
+call sb_append_char
+.sess_app_mem:
 lea rdi, [rsp+56]
 lea rsi, [rsp+8760]
 call sb_append_cstr
@@ -2398,9 +2636,59 @@ xor edx, edx
 call json_obj_get_int
 mov r13, rax
 .got_conv_state:
-; if CHECKPOINT was just seen, clear stale state for conversationId and emit {}
+; if CHECKPOINT was just seen, re-anchor [behavioral-lock] once (idempotent via last_bucket == -1)
 cmp dword [rsp+152], 0
 jz .chk_ctx_tok
+lea rdi, [rel s_env_behav_imprint]
+call is_env_disabled
+test eax, eax
+jnz .ckpt_clear_only
+cmp r12, -1
+je .emit_empty
+cmp byte [rsp+4664], 0
+je .ckpt_emit_lock
+lea rdi, [rsp+24]
+call json_new_obj
+mov r15, rax
+lea rdi, [rsp+24]
+mov rsi, r15
+lea rdx, [rel s_k_last_bkt]
+mov rcx, -1
+call json_obj_set_int
+lea rdi, [rsp+24]
+mov rsi, r15
+lea rdx, [rel s_k_last_stp]
+mov rcx, [rsp+112]
+call json_obj_set_int
+lea rdi, [rsp+24]
+mov rsi, r15
+lea rdx, [rel s_k_last_tok]
+xor ecx, ecx
+call json_obj_set_int
+lea rdi, [rsp+24]
+mov rsi, r14
+mov rdx, [rsp+120]
+mov rcx, r15
+call json_obj_set
+lea rdi, [rsp+56]
+call sb_reset
+mov rdi, r14
+lea rsi, [rsp+56]
+xor edx, edx
+call json_write
+lea rdi, [rsp+4664]
+mov rsi, [rsp+56+SB_DATA]
+mov rdx, [rsp+56+SB_LEN]
+xor ecx, ecx
+call write_text_atomic
+.ckpt_emit_lock:
+lea rdi, [rsp+8760]
+mov esi, 1040
+lea rdx, [rel s_behav_lock_ckpt]
+xor eax, eax
+call snprintf wrt ..plt
+jmp .mk_preinv_json
+.ckpt_clear_only:
 cmp byte [rsp+4664], 0
 je .emit_empty
 mov rdi, r14
