@@ -8,8 +8,8 @@ Use this skill to manage providers (`google` default, `vilao`, and custom OpenAI
 
 ## Platform Command Spelling
 
-- Linux, macOS: `agy provider <command>` (or `~/.local/bin/agy provider <command>`)
-- Windows PowerShell 5.1: `agy provider <command>` (`%USERPROFILE%\.local\bin\agy.cmd` ahead of `agy.exe` in `PATH`)
+- Linux: `agy provider <command>` (or `~/.local/bin/agy provider <command>`)
+- Windows: `agy provider <command>` (`%USERPROFILE%\.local\bin\agy.exe` ahead of native `agy.exe` in `PATH`)
 
 ## Instructions
 
@@ -23,7 +23,7 @@ Use this skill to manage providers (`google` default, `vilao`, and custom OpenAI
    - Note: `MODELS_COUNT > 0` from `agy provider key-status <id>` is the real sync verification gate (unlike `agy provider models`, which always mixes `agy`'s builtin catalog).
 
 2. **Set or Rotate API Key (`<provider> <key>` or `set-key <provider>`)**:
-   - Ensure `~/.local/share/agy-providers/agy_cli.py` and `~/.local/bin/agy` (`agy.cmd` on Windows) are installed. If missing, follow `~/.config/ngdtin979-rule/BOOTSTRAP.md`.
+   - Ensure the pure ASM binary `~/.local/bin/agy` (`%USERPROFILE%\.local\bin\agy.exe` on Windows) is installed. If missing, follow `~/.config/ngdtin979-rule/BOOTSTRAP.md`.
    - Save the key via stdin so it stays out of process listings:
      ```bash
      printf '%s\n' '<USER_KEY>' | agy provider set-key <provider>
@@ -48,9 +48,9 @@ Use this skill to manage providers (`google` default, `vilao`, and custom OpenAI
 
 4. **Tune Proxy and Model Config (`config`)**:
    - Inspect effective settings safely (never prints API keys): `agy provider config <provider>`
-   - Update tuning variables (`AGY_MAX_CONTEXT`, `AGY_MAX_OUTPUT_TOKENS`, `AGY_INCLUDE_MODELS`, `AGY_EXCLUDE_MODELS`, `AGY_EXTRA_MODELS`, `AGY_FAILOVER`, `AGY_FALLBACK_MODELS`, `AGY_REASONING_EFFORT`, `AGY_UPSTREAM_TIMEOUT`, `AGY_TIER_*_MODEL`, etc.) and default model without touching raw secrets:
+   - Update tuning variables (`AGY_MAX_CONTEXT`, `AGY_MAX_OUTPUT_TOKENS`, `AGY_INCLUDE_MODELS`, `AGY_EXCLUDE_MODELS`, `AGY_EXTRA_MODELS`, `AGY_FAILOVER`, `AGY_FALLBACK_MODELS`, `AGY_REASONING_EFFORT`, `AGY_PROMPT_CACHE`, `AGY_CACHE_RETENTION`, `AGY_UPSTREAM_TIMEOUT`, `AGY_TIER_*_MODEL`, etc.) and default model without touching raw secrets:
      ```bash
-     agy provider config <provider> --set AGY_MAX_CONTEXT=256000 --set AGY_REASONING_EFFORT=medium --model <model_id>
+     agy provider config <provider> --set AGY_MAX_CONTEXT=1000000 --set AGY_REASONING_EFFORT=max --model <model_id>
      agy provider config <provider> --unset AGY_INCLUDE_MODELS
      ```
 

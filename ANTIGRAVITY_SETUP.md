@@ -13,18 +13,23 @@ Antigravity tự động nạp Root Rules từ hệ thống tệp theo giới h�
 - **`~/.gemini/config/rules/*.md`** (`model_decision`): chỉ chép các tệp hướng dẫn Antigravity đang dùng có YAML frontmatter hợp lệ (`trigger: model_decision` và `description`), gồm `ANTIGRAVITY_SETUP.md`, `AGY_PROVIDERS.md`, `MEMORY_TEMPLATE.md`. Antigravity chỉ chèn mục lục mô tả vào prompt nền và đọc toàn văn khi tác vụ cần tới, giữ sạch ngân sách ngữ cảnh. Tuyệt đối không đặt tệp thiếu frontmatter `trigger` vào `~/.gemini/config/rules/` vì Antigravity sẽ âm thầm bỏ qua.
 - **Không cần cấu hình rule thủ công cho từng dự án:** Root Rules tại `~/.gemini/` áp dụng trực tiếp cho mọi workspace.
 - **`~/.gemini/config/skills/agy-provider/SKILL.md`**: global skill `/agy-provider` quản lý nhiều nhà cung cấp (`vilao` và cổng mới), lưu key an toàn, sync `/v1/models` và kiểm chứng qua `agy provider`.
-- **`~/.gemini/config/skills/auto-compact/SKILL.md` và `~/.gemini/config/hooks.json`**: global skill `/auto-compact` kết hợp hook `PreInvocation` (`~/.gemini/config/hooks/auto_compact_guard.py`) theo dõi telemetry token thực tế từ `transcript.jsonl` theo ngưỡng (`180K` token + cooldown `24` bước) để nhắc lưu `./MEMORY.md`, thu gọn các hội thoại nhàn rỗi qua `agy conversations compact --yes` và gợi ý lệnh `/compact <trọng tâm>` đúng lúc mà không phá prompt cache ở ngữ cảnh nhỏ.
+- **`~/.gemini/config/skills/team/SKILL.md` và `~/.gemini/config/agents/team-*.md`**: global skill `/team` cùng các subagent (`team-worker`, `team-critic`, `team-auditor`) kế thừa model + suy luận tối đa (`inherit`), chạy được quy trình đa tác nhân kiểu Teamwork trên mọi nhà cung cấp API lẫn `google`.
+- **`~/.gemini/config/skills/auto-compact/SKILL.md` và `~/.gemini/config/hooks.json`**: global skill `/auto-compact` kết hợp hook `PreInvocation` (`~/.gemini/config/hooks/auto_compact_guard` trên Linux hoặc `auto_compact_guard.exe` trên Windows, thực thi đa vai trò từ cùng binary NASM `agy`) theo dõi telemetry token thực tế từ `transcript.jsonl` theo ngưỡng (`400K` token mặc định, chỉnh qua `AGY_AUTO_COMPACT_THRESHOLD` + cooldown `24` bước) để nhắc lưu `./MEMORY.md`, thu gọn các hội thoại nhàn rỗi qua `agy conversations compact --yes` và gợi ý lệnh `/compact <trọng tâm>` đúng lúc mà không phá prompt cache ở ngữ cảnh nhỏ.
 
 ## 2. Tối ưu `~/.gemini/antigravity-cli/settings.json`
 
-Khi cập nhật `~/.gemini/antigravity-cli/settings.json`, **luôn hợp nhất (merge) an toàn**, giữ nguyên đăng nhập tài khoản Google, `model`, `orchestrator` và danh sách `trustedWorkspaces` hiện có:
+Khi cập nhật `~/.gemini/antigravity-cli/settings.json`, **luôn hợp nhất (merge) an toàn**, giữ nguyên đăng nhập tài khoản Google, `model`, `orchestrator` và danh sách `trustedWorkspaces` hiện có, đồng thời bật sẵn skip quyền ở cấp runtime thay cho cờ `--dangerously-skip-permissions`:
 
 ```json
 {
+  "agentMode": "accept-edits",
+  "toolPermission": "always-proceed",
+  "allowNonWorkspaceAccess": true,
+  "artifactReviewPolicy": "always-proceed",
   "usageIndicators": ["context"],
   "orchestrator": {
     "planner": "Gemini 4 Neon (XHigh)",
-    "executor": "Gemini 4 Hydrogen (Low)"
+    "executor": "Gemini 4 Hydrogen (XHigh)"
   }
 }
 ```

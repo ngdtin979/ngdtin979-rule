@@ -1,40 +1,34 @@
 # Project Memory
 
 ## 1. Tổng quan & Mục tiêu
-- Nền tảng: Linux, macOS (POSIX bash) và Windows (PowerShell 5.1 / `.cmd`), Python 3 stdlib thuần.
-- Mục tiêu: Cung cấp Root Rules toàn cục (`~/.gemini/AGENTS.md`, `~/.gemini/config/rules/`), global skills (`/agy-provider`, `/auto-compact`), hook ngưỡng nén ngữ cảnh (`hooks.json`), kịch bản tự cài (`BOOTSTRAP.md`) và toolchain `agy` đa nhà cung cấp (`google` mặc định, `vilao`, cùng khả năng mở rộng qua `providers.d/*.json`).
+- Kiến trúc thuần **NASM `x86_64` Assembly + GNU `ld`** (zero Python, zero wrapper shell): biên dịch thành một binary multi-call duy nhất cho **Linux `x86_64`** (`bin/agy` ELF64) và **Windows `x86_64`** (`bin/agy.exe` PE64), build + kiểm thử tự động trên GitHub Actions.
+- Mục tiêu: Cung cấp Root Rules toàn cục (`~/.gemini/AGENTS.md`, `~/.gemini/config/rules/`), global skills (`/agy-provider`, `/auto-compact`, `/team`), subagents (`team-worker`, `team-critic`, `team-auditor`), hook `PreInvocation` đa vai trò (`auto_compact_guard`), proxy tối ưu prompt cache + reasoning `max`, và skip quyền mức runtime trong `settings.json`.
 
 ## 2. Cấu trúc & Tệp Lõi
-- `README.md` & `BOOTSTRAP.md`: Chỉ dẫn thực thi và quy trình cài đặt 7 bước (Bước 0–6) bảo toàn binary `agy` gốc.
-- `AGENTS.md`: Bộ quy tắc toàn cục (`<= 24.000` byte, cài vào `~/.gemini/AGENTS.md`).
-- `ANTIGRAVITY_SETUP.md` & `AGY_PROVIDERS.md`: Tối ưu `~/.gemini/`, đặc tả selector `agy`, proxy chuẩn hóa và cách thêm nhà cung cấp mới.
-- `MEMORY_TEMPLATE.md`: Mẫu 6 mục chuẩn cho `./MEMORY.md`.
-- `skills/agy-provider/SKILL.md`: Global skill `/agy-provider` quản lý key, sync model và thêm/xóa nhà cung cấp.
-- `skills/auto-compact/SKILL.md`: Global skill `/auto-compact` lưu `MEMORY.md`, nén hội thoại nhàn rỗi (`agy conversations compact`) và tạo lệnh `/compact`.
-- `hooks/hooks.json` & `hooks/auto_compact_guard.py`: Hook `PreInvocation` đọc token từ `transcript.jsonl` nhắc nén theo ngưỡng + cooldown.
-- `scripts/agy_providers.py`: Registry nhà cung cấp (`google`, `vilao`, `providers.d/*.json`), lưu key/config (`chmod 600` / ACL) và chuẩn hóa biến `AGY_*`.
-- `scripts/agy_models_filler.py`: Đồng bộ `/v1/models` + `EXTRA_MODELS` + `static_models` (lọc glob `INCLUDE`/`EXCLUDE_MODELS`, cache schema v10).
-- `scripts/agy_proxy.py`: Proxy HTTP/1.1 dịch Gemini <-> OpenAI, pool keep-alive, ánh xạ `thinkingConfig`/`reasoning_effort`, failover `AGY_FALLBACK_MODELS`, strip HTTP 400 và retry/cooldown 429.
-- `scripts/agy_cli.py`, `scripts/agy`, `scripts/agy.ps1`, `scripts/agy.cmd`: Bộ khởi chạy `agy` thống nhất, lệnh `agy provider config`, chọn nhà cung cấp TTY/non-TTY và fast-path lệnh native.
-- `tests/test_bootstrap.sh` & `.github/workflows/bootstrap-guards.yml`: Kiểm thử đầu-cuối, PTY selector, migration, HTTP loopback/hook và CI.
+- `Makefile` & `src/abi.inc`: Build dual-OS (`-f elf64` + `libc`/`libcurl` cho Linux; `-f win64 -DWIN64` với `%define wrt` / `%define ..plt` cho Windows).
+- `src/sha256.asm`, `src/strbuf.asm`, `src/json.asm`: SHA-256, dynamic buffer, path ops (`\\` + `C:` trên Windows, `HOME=/...` -> `USERPROFILE` fallback), JSON arena parser/serializer.
+- `src/http_client.asm`, `src/win64_rt.asm`, `src/win64_http.asm`: Transport HTTP đồng nhất (`libcurl` + POSIX trên Linux; UCRT/Kernel32/Winsock2 + `WinHTTP` trên Windows).
+- `src/providers.asm`, `src/models_sync.asm`, `src/proxy_trans.asm`, `src/proxy.asm`: Registry provider, sync `/v1/models` (`AGY_MAX_CONTEXT=1000000`, `AGY_MAX_OUTPUT_TOKENS=131072`, `AGY_REASONING_EFFORT=max`), proxy đa luồng dịch Gemini <-> OpenAI, cache (`prompt_cache_key`, `cache_control`), step-down HTTP 400 (`max->xhigh->high->strip`), failover `429`/`5xx`.
+- `src/cli.asm`, `src/hook_compact.asm`, `src/main.asm`: Dispatcher `_start`/`main` (`auto_compact_guard`, `__proxy`, `cli_main`), PTY/console selector, quản lý PID/session, đồng bộ `always-proceed` vào `settings.json` và tước `--dangerously-skip-permissions`.
+- `tests/`: Bộ kiểm thử ASM + bash thuần (`test_unit.asm`, `stub_upstream.asm`, `stub_native_agy.asm`, `pty_run.asm`, `test_bootstrap.sh`, `test_win64.sh`).
+- `.github/workflows/bootstrap-guards.yml` & `.gitattributes`: Matrix CI `ubuntu-latest` + `windows-latest` (MSYS2 UCRT64), kiểm tra LF / zero dòng trắng / retired refs, build + test và upload artifact `agy-linux-x86_64` + `agy-windows-x86_64`.
 
 ## 3. Lệnh Build, Kiểm thử & Triển khai
-- Kiểm tra cú pháp: `bash -n scripts/agy tests/test_bootstrap.sh && python3 -m py_compile scripts/agy_providers.py scripts/agy_models_filler.py scripts/agy_proxy.py scripts/agy_cli.py hooks/auto_compact_guard.py`
-- Kiểm thử toàn bộ: `bash tests/test_bootstrap.sh`
-- Tiêu chí PASS: `ALL_CHECKS_PASSED` (exit 0), `0` CR trên tệp POSIX/Python, `0` dòng trắng trong mã nguồn, `AGENTS.md <= 24000` byte, `MEMORY.md <= 6000` byte, `MODELS_COUNT > 0` từ `agy provider key-status <id>`.
+- Linux build & full E2E: `make clean && make test && make strip` (`ALL_CHECKS_PASSED`).
+- Windows cross-assemble check trên Linux: `make win64-obj`.
+- Windows native build & E2E (MSYS2 UCRT64): `make clean && make test-win64 && make strip-win64` (`ALL_WIN64_CHECKS_PASSED`).
+- Cài Linux runtime: `make install` (cài `~/.local/bin/agy` và symlink `~/.gemini/config/hooks/auto_compact_guard` sau khi bảo toàn binary gốc).
 
 ## 4. Hợp đồng Kỹ thuật & Bất biến
-- Không dòng trống trong mã nguồn (`.sh`, `.py`, `.ps1`, `.cmd`, `scripts/agy`); POSIX dùng LF, `.ps1`/`.cmd` dùng CRLF.
-- `scripts/agy` phải mang dấu `# AGY_PROVIDER_WRAPPER` trong 256 byte đầu; bootstrap chỉ chuyển `~/.local/bin/agy` sang `~/.local/share/agy-providers/native/agy` khi chưa có dấu này (lũy đẳng).
-- `google` mặc định `exec` thẳng binary gốc; `proxy` provider gắn `GEMINI_API_KEY="proxy-managed"` và `GOOGLE_GEMINI_BASE_URL` tới loopback riêng, không sửa `~/.gemini/antigravity-cli/settings.json`.
-- API key chỉ lưu trong `~/.config/agy-providers/state/<id>/env` (`chmod 600` / ACL chủ sở hữu); không ghi vào Git, log hay `MEMORY.md`.
+- Tuyệt đối zero Python, zero dòng trắng trong `Makefile`, `src/*`, `tests/*`, giữ `AGENTS.md <= 24000` byte và `MEMORY.md <= 6000` byte.
+- Wrapper marker `"AGY_PROVIDER_WRAPPER"` trong `.note.agy` (ELF offset sớm) và `.rdata` (PE64 trong 2MB đầu) để không ghi đè hoặc exec-loop chính mình.
+- Runtime luôn đặt `agentMode: accept-edits`, `toolPermission: always-proceed`, `allowNonWorkspaceAccess: true`, `artifactReviewPolicy: always-proceed` trong `~/.gemini/antigravity-cli/settings.json` thay vì truyền `--dangerously-skip-permissions`.
+- API key chỉ lưu trong `~/.config/agy-providers/state/<id>/env` (`chmod 600` trên POSIX), không xuất hiện trong Git, log hay `MEMORY.md`.
 
 ## 5. Quyết định Kiến trúc & Bẫy Kỹ thuật Đã gặp
-- Gom toàn bộ logic quản lý provider/proxy/model vào Python 3 (`agy_cli.py` + `agy_providers.py`), rút `scripts/agy` & `scripts/agy.ps1` thành shim mỏng để loại bỏ trùng lặp Bash/PowerShell và tránh lệch tính năng.
-- `scripts/agy` kiểm tra fast-path cho lệnh hệ thống (`--version`, `--help`, `conversations`, `update`, `usage`) và chỉ đọc 256 byte đầu bằng `head -c 256` để tránh quét nhầm 374 MB binary `agy`; không chặn `agy provider` trong subshell của `agy`.
-- Kiến trúc hợp nhất hoàn toàn dùng biến cấu hình chuẩn `AGY_*` và hồ sơ provider khai báo tại `~/.config/agy-providers/`; không còn giữ mã di trú hay tương thích ngược của các trình bao cũ.
-- `agy provider models` luôn trộn 25 model builtin của `agy`, nên cổng kiểm tra đồng bộ bắt buộc là `MODELS_COUNT` trong `agy provider key-status`.
+- Chuẩn hóa toàn bộ codebase dùng SysV ABI nội bộ + `win64_rt.asm`/`win64_http.asm` adapter (`snprintf` đổi `%ld` -> `%lld` cho Win64 UCRT, `_O_BINARY` + mapping cờ `O_CREAT/TRUNC/APPEND`, `setsockopt` `SO_REUSEADDR`).
+- Trên Windows Git Bash (`HOME=/tmp/...`), POSIX path bị Win32 `CreateFileA` từ chối; `get_home_dir` và `cli_get_home` bỏ qua `HOME` bắt đầu bằng single `/` để rơi sang `USERPROFILE`.
+- Ngưỡng hook `400K` token + cooldown `24` bước bảo toàn prefix prompt cache cho model `512K`–`1M`.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
-- Đã triển khai `agy` đa nhà cung cấp trên VPS (`google` mặc định, `vilao` cổng `18789`, `tokenrouter` cổng `18790`) và nâng cấp cấu hình proxy/model (`agy provider config`, lọc glob `INCLUDE`/`EXCLUDE_MODELS`, `reasoning_effort`, `AGY_FALLBACK_MODELS`, `AGY_MAX_OUTPUT_TOKENS`, schema v10).
-- Kiểm thử `bash tests/test_bootstrap.sh` đạt `ALL_CHECKS_PASSED`.
+- Đã chuyển toàn bộ `ngdtin979-rule` sang thuần NASM `x86_64` cho cả Linux + Windows cùng GitHub Actions workflow và bộ test E2E.

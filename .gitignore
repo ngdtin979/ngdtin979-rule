@@ -1,4 +1,8 @@
-__pycache__/
-*.py[cod]
+build/
+build-win64/
+bin/
+*.o
+*.obj
+*.exe
 .DS_Store
 *.tmp.*

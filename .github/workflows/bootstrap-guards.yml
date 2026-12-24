@@ -1,4 +1,4 @@
-name: bootstrap-guards
+name: build-and-verify
 on:
   push:
     branches:
@@ -6,127 +6,128 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  bootstrap:
-    name: Bootstrap and line endings
+  linux-x86_64:
+    name: Linux x86_64 (Pure NASM ELF64)
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v7
-      - name: Show the tool versions used for the proof
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install NASM, binutils, and libcurl dev toolchain
         run: |
-          git --version
-          bash --version | head -n 1
-      - name: Assert every POSIX file is stored with LF and has zero CR bytes
+          sudo apt-get update
+          sudo apt-get install -y nasm binutils make gcc libc6-dev libcurl4-openssl-dev curl
+      - name: Show toolchain versions
+        run: |
+          nasm -v
+          ld --version | head -n 1
+          curl --version | head -n 1
+      - name: Verify pure ASM layout, zero CR bytes, zero blank lines, and size limits
         run: |
           failures=0
-          for target_file in scripts/agy scripts/agy_providers.py scripts/agy_models_filler.py scripts/agy_proxy.py scripts/agy_cli.py hooks/auto_compact_guard.py tests/test_bootstrap.sh; do
-            if [ ! -f "${target_file}" ]; then
-              echo "MISSING ${target_file}"
-              failures=$((failures + 1))
-              continue
-            fi
-            carriage_return_count=$(tr -cd '\r' < "${target_file}" | wc -c)
-            echo "${target_file} CR=${carriage_return_count}"
-            if [ "${carriage_return_count}" -ne 0 ]; then
-              echo "FAIL ${target_file} contains ${carriage_return_count} CR bytes"
-              failures=$((failures + 1))
+          py_win=$(find . -maxdepth 3 \( -name "*.py" -o -name "*.ps1" -o -name "*.cmd" -o -name "__pycache__" \) -not -path "*/.git/*" | wc -l)
+          if [ "${py_win}" -ne 0 ] || [ -e "scripts" ]; then
+            echo "FAIL found Python/Windows leftovers (${py_win}) or scripts/"
+            failures=1
+          fi
+          for code_file in Makefile src/*.inc src/*.asm tests/*.asm tests/*.sh; do
+            cr_count=$(tr -cd '\r' < "${code_file}" | wc -c)
+            blank_count=$(grep -c '^[[:space:]]*$' "${code_file}" || true)
+            if [ "${cr_count}" -ne 0 ] || [ "${blank_count}" -ne 0 ]; then
+              echo "FAIL ${code_file} CR=${cr_count} BLANK=${blank_count}"
+              failures=1
             fi
           done
+          agents_bytes=$(wc -c < AGENTS.md)
+          memory_bytes=$(wc -c < MEMORY.md)
+          echo "AGENTS.md=${agents_bytes}B MEMORY.md=${memory_bytes}B"
+          if [ "${agents_bytes}" -gt 24000 ] || [ "${memory_bytes}" -gt 6000 ]; then
+            echo "FAIL doc byte limit exceeded"
+            failures=1
+          fi
           if [ "${failures}" -ne 0 ]; then
             exit 1
           fi
-          echo "LINE_ENDINGS_OK"
-      - name: Assert every shell and Python script parses
-        run: |
-          bash -n scripts/agy
-          bash -n tests/test_bootstrap.sh
-          python3 -m py_compile scripts/agy_providers.py scripts/agy_models_filler.py scripts/agy_proxy.py scripts/agy_cli.py hooks/auto_compact_guard.py
-          python3 -c 'import json; json.load(open("hooks/hooks.json", "r", encoding="utf-8"))'
-          echo "SYNTAX_OK"
-      - name: Assert the wrapper runs without the native agy binary present
-        run: |
-          wrapper_output=$(scripts/agy provider help 2>&1 || true)
-          printf '%s\n' "${wrapper_output}"
-          if ! printf '%s' "${wrapper_output}" | grep -F "Usage: agy" >/dev/null; then
-            echo "FAIL the wrapper does not print its usage banner without agy installed"
-            exit 1
-          fi
-          echo "AGY_INDEPENDENT_HELP_OK"
-      - name: Run the shipped bootstrap test in an isolated HOME
-        run: |
-          bash tests/test_bootstrap.sh
-      - name: Refuse a CRLF copy so the guard above is proven able to fail
+      - name: Verify CRLF negative control catches defect
         run: |
           mkdir -p "${RUNNER_TEMP}/negative"
-          sed 's/$/\r/' scripts/agy > "${RUNNER_TEMP}/negative/agy.crlf"
-          carriage_return_count=$(tr -cd '\r' < "${RUNNER_TEMP}/negative/agy.crlf" | wc -c)
-          line_feed_count=$(tr -cd '\n' < "${RUNNER_TEMP}/negative/agy.crlf" | wc -c)
-          echo "negative_control_cr=${carriage_return_count} lf=${line_feed_count}"
-          if [ "${carriage_return_count}" -eq 0 ]; then
-            echo "FAIL the negative control was not converted to CRLF, so the control proves nothing"
+          sed 's/$/\r/' tests/test_bootstrap.sh > "${RUNNER_TEMP}/negative/test.crlf"
+          cr_count=$(tr -cd '\r' < "${RUNNER_TEMP}/negative/test.crlf" | wc -c)
+          if [ "${cr_count}" -eq 0 ] || bash -n "${RUNNER_TEMP}/negative/test.crlf" >/dev/null 2>&1; then
+            echo "FAIL CRLF negative control did not trigger"
             exit 1
           fi
-          if bash -n "${RUNNER_TEMP}/negative/agy.crlf" 2>"${RUNNER_TEMP}/negative/error.txt"; then
-            echo "FAIL the syntax check accepted a CRLF file, so the guard cannot detect this defect"
-            exit 1
-          fi
-          echo "NEGATIVE_CONTROL_OK the CRLF copy is rejected"
-          head -n 2 "${RUNNER_TEMP}/negative/error.txt"
-      - name: Assert the documented install targets all exist
+          echo "NEGATIVE_CONTROL_OK CR=${cr_count}"
+      - name: Refuse retired references across active files
         run: |
-          missing=0
-          for required_file in AGENTS.md ANTIGRAVITY_SETUP.md AGY_PROVIDERS.md MEMORY_TEMPLATE.md skills/agy-provider/SKILL.md skills/auto-compact/SKILL.md hooks/hooks.json hooks/auto_compact_guard.py scripts/agy scripts/agy.ps1 scripts/agy.cmd scripts/agy_providers.py scripts/agy_models_filler.py scripts/agy_proxy.py scripts/agy_cli.py; do
-            if [ -f "${required_file}" ]; then
-              echo "OK ${required_file}"
-            else
-              echo "MISSING ${required_file}"
-              missing=$((missing + 1))
-            fi
-          done
-          if [ "${missing}" -ne 0 ]; then
-            echo "FAIL ${missing} documented source files are missing"
-            exit 1
-          fi
-          echo "PREFLIGHT_PATHS_OK"
-      - name: Assert the root rules and project memory stay under their byte limits
-        run: |
-          agents_bytes=$(wc -c < AGENTS.md)
-          memory_bytes=$(wc -c < MEMORY.md)
-          echo "AGENTS.md ${agents_bytes} bytes"
-          echo "MEMORY.md ${memory_bytes} bytes"
-          if [ "${agents_bytes}" -gt 24000 ]; then
-            echo "FAIL AGENTS.md is ${agents_bytes} bytes, over the 24000 byte loader limit"
-            exit 1
-          fi
-          if [ "${memory_bytes}" -gt 6000 ]; then
-            echo "FAIL MEMORY.md is ${memory_bytes} bytes, over the 6000 byte limit"
-            exit 1
-          fi
-      - name: Refuse retired scripts or stale references
-        run: |
-          stale_count=$(grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|agy_vilao_proxy\.py|vilao_models_filler\.py|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode|bfly/gemini-3\.8-flash" AGENTS.md ANTIGRAVITY_SETUP.md AGY_PROVIDERS.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills hooks scripts --exclude-dir="__pycache__" | wc -l)
-          retired_count=$(grep -rnEi "skills/vilao-api|AGY_VILAO_PROXY\.md|agy-vilao-proxy|scripts/agy-vilao|agy-vilao\.ps1|agy-vilao\.cmd|\bagy-vilao\b|AGY_VILAO_|VILAO_SURVEY|GEMINI\.md|fast[-_]sync" AGENTS.md ANTIGRAVITY_SETUP.md AGY_PROVIDERS.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills hooks scripts --exclude-dir="__pycache__" | wc -l)
+          stale_count=$(grep -rnEi "agy-ckey|agy-4gauto|4gauto\.fun|fourgauto|ckey_api_key|agy_ckey_|agy_4gauto_|agy_vilao_ctl|agy_vilao_proxy\.py|vilao_models_filler\.py|proot-distro|termux\.properties|enforce-char-based-input|altscreenmode|bfly/gemini-3\.8-flash" AGENTS.md ANTIGRAVITY_SETUP.md AGY_PROVIDERS.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills hooks | wc -l)
+          retired_count=$(grep -rnEi "skills/vilao-api|AGY_VILAO_PROXY\.md|agy-vilao-proxy|scripts/agy-vilao|agy-vilao\.ps1|agy-vilao\.cmd|\bagy-vilao\b|AGY_VILAO_|VILAO_SURVEY|GEMINI\.md|fast[-_]sync|agy_providers\.py|agy_proxy\.py|agy_cli\.py|agy_models_filler\.py|auto_compact_guard\.py" AGENTS.md ANTIGRAVITY_SETUP.md AGY_PROVIDERS.md BOOTSTRAP.md MEMORY.md MEMORY_TEMPLATE.md README.md skills hooks | wc -l)
           echo "stale_references=${stale_count} retired_references=${retired_count}"
           if [ "${stale_count}" -ne 0 ] || [ "${retired_count}" -ne 0 ]; then
-            echo "FAIL retired or stale references remain"
             exit 1
           fi
-          for retired in scripts/agy-vilao scripts/agy-vilao.ps1 scripts/agy-vilao.cmd scripts/agy_vilao_proxy.py scripts/vilao_models_filler.py skills/vilao-api/SKILL.md AGY_VILAO_PROXY.md; do
-            if [ -e "${retired}" ]; then
-              echo "FAIL ${retired} still exists"
-              exit 1
-            fi
-          done
-      - name: Assert zero blank lines in shipped code files
+      - name: Build pure NASM ELF64 and run full Linux E2E test suite
         run: |
-          for code_file in scripts/agy scripts/agy.ps1 scripts/agy.cmd scripts/agy_providers.py scripts/agy_models_filler.py scripts/agy_proxy.py scripts/agy_cli.py hooks/auto_compact_guard.py tests/test_bootstrap.sh; do
-            blank_count=$(grep -c '^[[:space:]]*$' "${code_file}" || true)
-            echo "${code_file} blank=${blank_count}"
-            if [ "${blank_count}" -ne 0 ]; then
-              echo "FAIL ${code_file} has ${blank_count} blank lines"
-              exit 1
-            fi
-          done
+          make clean && make test
+      - name: Cross-assemble Windows x86_64 COFF objects cleanly
+        run: |
+          make win64-obj
+      - name: Strip ELF64 binary and smoke-test CLI banner
+        run: |
+          make strip
+          ls -lh bin/agy
+          ./bin/agy provider help | grep -F "Usage: agy"
+      - name: Upload Linux x86_64 ELF binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agy-linux-x86_64
+          path: bin/agy
+          if-no-files-found: error
+  windows-x86_64:
+    name: Windows x86_64 (Pure NASM PE64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Enforce LF line endings prior to checkout
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up MSYS2 UCRT64 NASM and binutils toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-crt-git
+            make
+            curl
+      - name: Show Windows toolchain versions and import libs
+        run: |
+          nasm -v
+          ld --version | head -n 1
+          curl --version | head -n 1
+          ls -la /ucrt64/lib/lib{ucrtbase,kernel32,ws2_32,winhttp,shell32}.a
+      - name: Build pure NASM PE64 binaries and run Windows E2E test suite
+        run: |
+          make clean && make test-win64
+      - name: Strip PE64 executable and smoke-test CLI banner
+        run: |
+          make strip-win64
+          ls -lh bin/agy.exe
+          ./bin/agy.exe provider help | tr -d '\r' | grep -F "Usage: agy"
+      - name: Upload Windows x86_64 PE64 executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agy-windows-x86_64
+          path: bin/agy.exe
+          if-no-files-found: error

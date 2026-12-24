@@ -35,6 +35,6 @@ Use this skill to keep Antigravity sessions lean without losing project state or
      ```
 
 4. **Verify Global Auto-Compact Guard**:
-   - Confirm `~/.gemini/config/hooks.json` and `~/.gemini/config/hooks/auto_compact_guard.py` exist (on Windows: `%USERPROFILE%\.gemini\config\hooks.json` and `%USERPROFILE%\.gemini\config\hooks\auto_compact_guard.py`).
+   - Confirm `~/.gemini/config/hooks.json` and the multi-call ASM hook `~/.gemini/config/hooks/auto_compact_guard` exist (on Windows: `%USERPROFILE%\.gemini\config\hooks.json` and `%USERPROFILE%\.gemini\config\hooks\auto_compact_guard.exe`).
    - Confirm `~/.gemini/antigravity-cli/settings.json` contains `"usageIndicators": ["context"]` so `ctx %` stays visible.
    - If any file is missing, run the global installation steps from `~/.config/ngdtin979-rule/BOOTSTRAP.md`.
