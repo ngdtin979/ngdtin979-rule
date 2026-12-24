@@ -69,6 +69,9 @@ push r12
 push r13
 mov rbx, rdi
 mov r12, rsi
+mov rax, 0x4000000000000000
+cmp r12, rax
+jae .oom_fail
 add r12, 7
 and r12, -8
 cmp r12, 8
@@ -110,6 +113,9 @@ pop r13
 pop r12
 pop rbx
 ret
+.oom_fail:
+xor eax, eax
+jmp .done
 ; char *arena_strdup_n(arena_t *a, const char *s, size_t len)
 arena_strdup_n:
 push rbx
@@ -117,6 +123,9 @@ push r12
 push r13
 mov rbx, rsi
 mov r12, rdx
+mov rax, 0x4000000000000000
+cmp r12, rax
+jae .fail_ret
 lea rsi, [r12+1]
 call arena_alloc
 test rax, rax
@@ -136,6 +145,9 @@ pop r13
 pop r12
 pop rbx
 ret
+.fail_ret:
+xor eax, eax
+jmp .done
 ; char *arena_strdup(arena_t *a, const char *s)
 arena_strdup:
 push rbx
@@ -233,6 +245,11 @@ push r13
 mov rbx, rdi
 mov r12, rsi
 mov r13, rdx
+test r12, r12
+jnz .raw_ok
+test r13, r13
+jnz .fail
+.raw_ok:
 mov rdi, rbx
 mov rsi, r12
 mov rdx, r13
@@ -263,6 +280,11 @@ push r13
 mov rbx, rdi
 mov r12, rsi
 mov r13, rdx
+test r12, r12
+jnz .raw_ok
+test r13, r13
+jnz .fail
+.raw_ok:
 test r12, r12
 jnz .cp
 lea r12, [rel s_empty_str]
@@ -546,6 +568,11 @@ push r13
 mov rbx, rdi
 mov r12, rsi
 mov r13, rdx
+test r12, r12
+jnz .raw_ok
+test r13, r13
+jnz .fail
+.raw_ok:
 mov rsi, rcx
 call json_new_str
 test rax, rax
@@ -571,6 +598,11 @@ push r13
 mov rbx, rdi
 mov r12, rsi
 mov r13, rdx
+test r12, r12
+jnz .raw_ok
+test r13, r13
+jnz .fail
+.raw_ok:
 mov rsi, rcx
 call json_new_int
 test rax, rax
@@ -596,6 +628,11 @@ push r13
 mov rbx, rdi
 mov r12, rsi
 mov r13, rdx
+test r12, r12
+jnz .raw_ok
+test r13, r13
+jnz .fail
+.raw_ok:
 mov esi, ecx
 call json_new_bool
 test rax, rax
@@ -861,6 +898,15 @@ push rbx
 sub rsp, 16
 mov rbx, rdi
 mov eax, esi
+cmp eax, 0x10FFFF
+ja .repl_fffd
+cmp eax, 0xD800
+jb .cp_valid
+cmp eax, 0xDFFF
+ja .cp_valid
+.repl_fffd:
+mov eax, 0xFFFD
+.cp_valid:
 cmp eax, 0x80
 jae .u2
 mov [rsp], al
@@ -1044,12 +1090,12 @@ lea rdi, [r12+2]
 lea rsi, [rsp+4]
 call parse_hex4
 test eax, eax
-jz .emit_cp
+jz .lone_high
 mov edx, [rsp+4]
 cmp edx, 0xDC00
-jb .emit_cp
+jb .lone_high
 cmp edx, 0xDFFF
-ja .emit_cp
+ja .lone_high
 add r12, 6
 mov [rbx+8], r12
 mov eax, [rsp]
@@ -1058,6 +1104,9 @@ shl eax, 10
 sub edx, 0xDC00
 add eax, edx
 add eax, 0x10000
+jmp .emit_cp
+.lone_high:
+mov eax, [rsp]
 .emit_cp:
 lea rdi, [rbx+32]
 mov esi, eax

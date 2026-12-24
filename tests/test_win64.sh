@@ -312,8 +312,12 @@ if printf '%s' "${FO_RESP}" | grep -F 'HTTP_STATUS:200' >/dev/null && \
 else
   fail "proxy failover/health/stats/models failed: fo=${FO_RESP} stats=${STATS_JSON} health=${HEALTH_JSON} models=${MODELS_JSON}"
 fi
-"${HOME}/.local/bin/agy.exe" provider stop openrouter >/dev/null
 "${HOME}/.local/bin/agy.exe" provider remove openrouter >/dev/null
+if ! curl -sS --max-time 2 "http://127.0.0.1:${OR_PORT}/health" >/dev/null 2>&1; then
+  pass "agy.exe provider remove automatically stopped running openrouter proxy"
+else
+  fail "agy.exe provider remove left openrouter proxy running"
+fi
 echo "--- auto-compact hook multi-call exe test on Windows ---"
 HOOK_BIN="${HOME}/.gemini/config/hooks/auto_compact_guard.exe"
 CONV_DIR="${HOME}/.gemini/antigravity-cli/conversations/conv-test-1"

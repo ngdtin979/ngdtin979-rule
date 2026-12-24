@@ -24,6 +24,7 @@ extern recv
 extern send
 extern shutdown
 extern close
+extern closesocket_fd
 extern htons
 extern inet_pton
 extern pthread_create
@@ -101,6 +102,7 @@ extern sanitize_error_text
 extern sanitize_cross_model_payload
 extern normalize_gemini_payload
 extern strip_openai_cache_control
+extern strip_openai_reasoning_content
 extern next_lower_reasoning_effort
 extern map_openai_finish_reason
 extern convert_openai_usage_to_gemini
@@ -268,6 +270,7 @@ k_usageMeta: db "usageMetadata", 0
 k_g_pTok: db "promptTokenCount", 0
 k_g_cTok: db "candidatesTokenCount", 0
 k_g_cchTok: db "cachedContentTokenCount", 0
+k_g_tTok: db "totalTokenCount", 0
 k_genCfg: db "generationConfig", 0
 k_thinkCfg: db "thinkingConfig", 0
 k_cache_ctrl: db "cache_control", 0
@@ -278,6 +281,8 @@ k_respFmt: db "response_format", 0
 k_maxTokens: db "max_tokens", 0
 k_temp: db "temperature", 0
 k_top_p: db "top_p", 0
+k_toolChoice: db "tool_choice", 0
+k_stop: db "stop", 0
 k_STOP: db "STOP", 0
 s_fmt_uptime: db "%ld.%02ld", 0
 s_hdr_retry_after: db "Retry-After:", 0
@@ -329,14 +334,14 @@ dq t_flash, t_lite, t_mini, t_haiku, t_fable, 0
 pro_tokens:
 dq t_opus, t_sonnet, t_neon, t_carbon, t_pro, t_gpt5, t_o3, t_o4, t_r1, t_reasoner, t_thinking, t_max, t_xhigh, 0
 optional_400_keys:
-dq k_pcRet, k_pcKey, k_streamOpts, k_reas_eff, k_respFmt, k_maxTokens, k_temp, k_top_p, 0
+dq k_pcRet, k_pcKey, k_streamOpts, k_reas_eff, k_respFmt, k_maxTokens, k_temp, k_top_p, k_toolChoice, k_stop, 0
 thinking_400_tokens:
 dq s_thk_1, s_thk_2, s_thk_3, s_thk_4, s_thk_5, 0
 section .bss
 align 8
 g_cfg_arena: resb ARENA_STRUCT_SIZE
 g_provider_id: resb 64
-g_api_key: resb 512
+g_api_key: resb 4096
 g_upstream_base: resb 512
 g_protocol: resb 32
 g_chat_path: resb 256
@@ -362,7 +367,6 @@ g_tier_lite: resb 256
 g_tier_flash: resb 256
 g_tier_pro: resb 256
 g_start_ms: resq 1
-g_listen_fd: resd 1
 g_shutdown: resd 1
 ; stats mutex + counters
 g_stats_mutex: resb PTHREAD_MUTEX_SIZE
@@ -403,6 +407,9 @@ g_cooldowns: resb (64 * 136)
 ; pacing[64] * 136B: model(128), last_ms(8)
 g_pace_mutex: resb PTHREAD_MUTEX_SIZE
 g_pacing: resb (64 * 136)
+section .data
+align 8
+g_listen_fd: dq -1
 section .text
 ; small copy helper (dst, src, cap)
 p_copy_str:
@@ -439,18 +446,22 @@ pop rbx
 ret
 ; void proxy_signal_handler(int signum)
 proxy_signal_handler:
-sub rsp, 8
+push rbx
+sub rsp, 16
+call __errno_location wrt ..plt
+mov ebx, [rax]
+mov [rsp], rax
 mov dword [rel g_shutdown], 1
-mov edi, [rel g_listen_fd]
-test edi, edi
-jle .done
+mov rdi, [rel g_listen_fd]
+cmp rdi, 0
+jl .done
 mov esi, SHUT_RDWR
 call shutdown wrt ..plt
-mov edi, [rel g_listen_fd]
-call close wrt ..plt
-mov dword [rel g_listen_fd], -1
 .done:
-add rsp, 8
+mov rax, [rsp]
+mov [rax], ebx
+add rsp, 16
+pop rbx
 ret
 ; int send_all(int fd, const void *buf, size_t len)
 send_all:
@@ -858,7 +869,7 @@ push r9
 mov r9, r8
 mov r8, rbx
 mov ecx, r12d
-lea rdx, [rsp+8]
+lea rdx, [rsp+16]
 lea rsi, [rel s_fmt_err_log]
 mov edi, STDERR_FD
 xor eax, eax
@@ -1462,17 +1473,26 @@ call cstr_starts_with
 test eax, eax
 jz .no
 lea rax, [rbx+15]
-mov rcx, rax
-.scan:
-mov dl, [rcx]
+mov r9, rax
+.scan_q:
+mov dl, [r9]
 test dl, dl
-jz .got_end
-cmp dl, ':'
-je .got_end
+jz .scan_col
 cmp dl, '?'
+je .scan_col
+inc r9
+jmp .scan_q
+.scan_col:
+mov rcx, r9
+.back_col:
+cmp rcx, rax
+jbe .no_col
+dec rcx
+cmp byte [rcx], ':'
 je .got_end
-inc rcx
-jmp .scan
+jmp .back_col
+.no_col:
+mov rcx, r9
 .got_end:
 mov rdx, rcx
 sub rdx, rax
@@ -2018,6 +2038,9 @@ ret
 %define SC_MODEL_BUF 312
 %define SC_TOOL_SLOTS 568
 %define SC_TOOL_STRIDE 184
+%define SC_CLIENT_CLOSED 6456
+%define SC_REQ_EST_TOK 6460
+%define SC_OUT_BYTES 6464
 %define SC_SIZE 6480
 ; stream_ctx *sc_create(int client_fd, int is_openai, const char *clean_path, const char *model_name)
 sc_create:
@@ -2260,6 +2283,10 @@ mov edi, [rbx+SC_CLIENT_FD]
 mov rsi, [rbx+SC_OUT_SB+SB_DATA]
 mov rdx, [rbx+SC_OUT_SB+SB_LEN]
 call send_http_chunk
+test eax, eax
+jnz .emit_ok
+mov dword [rbx+SC_CLIENT_CLOSED], 1
+.emit_ok:
 add rsp, 8
 pop r12
 pop rbx
@@ -2359,7 +2386,8 @@ push rbx
 push rbp
 push r12
 push r13
-sub rsp, 40
+push r14
+sub rsp, 32
 ; [0..31]=arena
 mov rbx, rdi
 cmp dword [rbx+SC_FINAL_EMIT], 0
@@ -2437,9 +2465,51 @@ mov rsi, rbp
 lea rdx, [rel k_candidates]
 mov rcx, r12
 call json_obj_set
-; attach last usageMetadata if captured
+; attach last usageMetadata if captured, or synthesize fallback estimate
 cmp qword [rbx+SC_USAGE_SB+SB_LEN], 0
-jle .emit
+jg .parse_usg_meta
+mov eax, [rbx+SC_REQ_EST_TOK]
+cmp eax, 1
+jae .est_p_ok
+mov eax, 1
+.est_p_ok:
+mov r12d, eax
+mov rax, [rbx+SC_OUT_BYTES]
+shr rax, 2
+cmp rax, 1
+jae .est_c_ok
+mov eax, 1
+.est_c_ok:
+mov r13, rax
+mov rdi, rsp
+call json_new_obj
+mov r14, rax
+mov rdi, rsp
+mov rsi, r14
+lea rdx, [rel k_g_pTok]
+mov ecx, r12d
+call json_obj_set_int
+mov rdi, rsp
+mov rsi, r14
+lea rdx, [rel k_g_cTok]
+mov ecx, r13d
+call json_obj_set_int
+lea rcx, [r12+r13]
+mov rdi, rsp
+mov rsi, r14
+lea rdx, [rel k_g_tTok]
+call json_obj_set_int
+mov rdi, r14
+lea rsi, [rbx+SC_USAGE_SB]
+xor edx, edx
+call json_write
+mov rdi, rsp
+mov rsi, rbp
+lea rdx, [rel k_usageMeta]
+mov rcx, r14
+call json_obj_set
+jmp .emit
+.parse_usg_meta:
 mov rdi, rsp
 mov rsi, [rbx+SC_USAGE_SB+SB_DATA]
 mov rdx, [rbx+SC_USAGE_SB+SB_LEN]
@@ -2460,7 +2530,8 @@ mov dword [rbx+SC_EMIT_ANY], 1
 mov rdi, rsp
 call arena_destroy
 .done:
-add rsp, 40
+add rsp, 32
+pop r14
 pop r13
 pop r12
 pop rbp
@@ -2615,6 +2686,9 @@ mov rsi, r12
 lea rdx, [rel k_text]
 mov rcx, rbp
 call json_obj_set_str
+mov rdi, rbp
+call strlen wrt ..plt
+add [rbx+SC_OUT_BYTES], rax
 mov rdi, rsp
 mov rsi, r15
 mov rdx, r12
@@ -2921,6 +2995,8 @@ push r14
 push r15
 sub rsp, 552
 ; [0..511]=hdr_buf, [512]=nbytes
+cmp dword [rcx+SC_CLIENT_CLOSED], 0
+jne .abort
 mov rbx, rsi
 imul rbx, rdx
 mov [rsp+512], rbx
@@ -3143,7 +3219,8 @@ jmp .eh_loop
 .do_auth_hdr:
 mov rdi, [rsp+840]
 call strlen wrt ..plt
-lea rsi, [rax+256]
+lea r15, [rax+256]
+mov rsi, r15
 mov rdi, rbx
 call arena_alloc
 mov r14, rax
@@ -3163,7 +3240,7 @@ call cstr_contains_ci
 test eax, eax
 jz .norm_auth
 mov rdi, r14
-mov esi, 512
+mov rsi, r15
 lea rdx, [rel s_fmt_xgoog]
 mov rcx, [rsp+840]
 xor eax, eax
@@ -3176,7 +3253,7 @@ jne .ah_ok
 lea r9, [rel s_auth_def]
 .ah_ok:
 mov rdi, r14
-mov esi, 512
+mov rsi, r15
 lea rdx, [rel s_fmt_auth_h]
 mov rcx, r9
 lea r8, [rel g_auth_pfx]
@@ -3203,6 +3280,13 @@ mov rcx, [rsp+832]
 call sc_create
 mov [rsp+872], rax
 mov r15, rax
+mov rax, [rsp+SB_LEN]
+shr rax, 2
+cmp rax, 1
+jae .req_est_ok
+mov eax, 1
+.req_est_ok:
+mov [r15+SC_REQ_EST_TOK], eax
 mov qword [rsp+880], 0
 push 0
 lea rax, [r15+SC_RETRY_HDR]
@@ -3995,10 +4079,17 @@ call send_single_attempt
 add rsp, 80
 cmp eax, 1
 sete al
-movzx eax, al
+movzx edx, al
 mov rax, [rsp+256+16]
 mov rcx, [rsp+72]
 mov [rax], rcx
+mov rax, [rsp+256+24]
+mov rcx, [rsp+80]
+mov [rax], rcx
+mov rax, [rsp+256+32]
+mov rcx, [rsp+88]
+mov [rax], rcx
+mov eax, edx
 jmp .done
 .have_cands:
 mov rdi, [rsp+16]
@@ -4715,7 +4806,7 @@ xor ecx, ecx
 call recv wrt ..plt
 test rax, rax
 js .csz_eintr
-jz .ok_ret
+jz .bad
 mov rdx, rax
 mov rdi, rsp
 lea rsi, [rsp+24]
@@ -4731,6 +4822,7 @@ lea r13, [rcx+1]
 ; parse hex chunk size from rbx[0..rcx]
 mov byte [rbx+rcx], 0
 xor r14d, r14d
+xor r8d, r8d
 mov rdx, rbx
 .hex_l:
 mov al, [rdx]
@@ -4756,6 +4848,9 @@ jmp .hadd
 .hd:
 sub al, '0'
 .hadd:
+inc r8d
+cmp r8d, 8
+ja .bad
 shl r14, 4
 movzx eax, al
 or r14, rax
@@ -4763,6 +4858,10 @@ or r14, rax
 inc rdx
 jmp .hex_l
 .hex_done:
+test r8d, r8d
+jz .bad
+cmp r14, 67108864
+ja .bad
 ; consume r13 bytes from raw_sb
 sub r12, r13
 test r12, r12
@@ -5846,7 +5945,7 @@ mov edi, [rsp+3256]
 mov esi, SHUT_RDWR
 call shutdown wrt ..plt
 mov edi, [rsp+3256]
-call close wrt ..plt
+call closesocket_fd
 lea rdi, [rsp+2976]
 call sb_free
 lea rdi, [rsp+32]
@@ -6235,10 +6334,10 @@ mov edi, AF_INET
 mov esi, SOCK_STREAM
 xor edx, edx
 call socket wrt ..plt
-test eax, eax
-js .sock_err
-mov [rel g_listen_fd], eax
-mov ebx, eax
+cmp rax, -1
+je .sock_err
+mov [rel g_listen_fd], rax
+mov rbx, rax
 mov dword [rsp+368], 1
 mov edi, ebx
 mov esi, SOL_SOCKET

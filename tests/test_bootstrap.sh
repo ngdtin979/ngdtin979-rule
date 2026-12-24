@@ -110,10 +110,10 @@ fi
 echo "--- build pure ASM binaries and verify ELF wrapper marker ---"
 make -C "${REPO_ROOT}" test-bins >/dev/null
 AGY_BUILT="${REPO_ROOT}/bin/agy"
-if [ -x "${AGY_BUILT}" ] && head -c 4096 "${AGY_BUILT}" | grep -aF "AGY_PROVIDER_WRAPPER" >/dev/null; then
-  pass "pure ASM bin/agy built with early AGY_PROVIDER_WRAPPER ELF marker"
+if [ -x "${AGY_BUILT}" ] && head -c 4096 "${AGY_BUILT}" | grep -aF "AGY_PROVIDER_WRAPPER" >/dev/null && ! readelf -n "${AGY_BUILT}" 2>&1 | grep -iF "warning" >/dev/null; then
+  pass "pure ASM bin/agy built with valid Elf64_Nhdr AGY_PROVIDER_WRAPPER note"
 else
-  fail "bin/agy missing or lacks AGY_PROVIDER_WRAPPER marker in first 4096 bytes"
+  fail "bin/agy missing, lacks AGY_PROVIDER_WRAPPER marker, or has readelf note warning"
 fi
 echo "--- run pure ASM internal unit tests ---"
 if "${REPO_ROOT}/bin/test_unit"; then
@@ -144,6 +144,13 @@ else
   fail "failed to install ELF agy or auto_compact_guard symlink"
 fi
 echo "--- provider commands work with no native agy binary present ---"
+VER_WRAP=$("${HOME}/.local/bin/agy" provider version 2>&1 || true)
+VER_TOP=$("${HOME}/.local/bin/agy" --provider-version 2>&1 || true)
+if printf '%s' "${VER_WRAP}" | grep -F "AGY_WRAPPER_VERSION: 3.2.0" >/dev/null && printf '%s' "${VER_TOP}" | grep -F "AGY_WRAPPER_VERSION: 3.2.0" >/dev/null; then
+  pass "agy provider version and --provider-version report 3.2.0"
+else
+  fail "agy provider version failed: ${VER_WRAP} | ${VER_TOP}"
+fi
 HELP_OUTPUT=$("${HOME}/.local/bin/agy" provider help 2>&1 || true)
 if printf '%s\n' "${HELP_OUTPUT}" | grep -F "Usage: agy" >/dev/null; then
   pass "agy provider help prints usage banner without native agy"
@@ -369,8 +376,12 @@ if printf '%s' "${FO_RESP}" | grep -F 'HTTP_STATUS:200' >/dev/null && \
 else
   fail "proxy failover/health/stats/models failed: fo=${FO_RESP} stats=${STATS_JSON} health=${HEALTH_JSON} models=${MODELS_JSON}"
 fi
-"${HOME}/.local/bin/agy" provider stop openrouter >/dev/null
 "${HOME}/.local/bin/agy" provider remove openrouter >/dev/null
+if ! curl -sS --max-time 2 "http://127.0.0.1:${OR_PORT}/health" >/dev/null 2>&1; then
+  pass "agy provider remove automatically stopped running openrouter proxy"
+else
+  fail "agy provider remove left openrouter proxy running"
+fi
 echo "--- auto-compact hook symlink E2E test ---"
 HOOK_BIN="${HOME}/.gemini/config/hooks/auto_compact_guard"
 HOOK_JSON=$(cat "${HOME}/.gemini/config/hooks.json")

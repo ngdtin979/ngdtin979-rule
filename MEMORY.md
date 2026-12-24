@@ -31,4 +31,4 @@
 - Ngưỡng hook `400K` token + cooldown `24` bước bảo toàn prefix prompt cache cho model `512K`–`1M`.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
-- Đã chuyển toàn bộ `ngdtin979-rule` sang thuần NASM `x86_64` cho cả Linux + Windows cùng GitHub Actions workflow và bộ test E2E.
+- Cập nhật v3.2.0: `SCHEMA_VERSION 12`, `Elf64_Nhdr` chuẩn cho `.note.agy`, sửa `CURL_LOCK_DATA_*`, `CURLOPT_LOW_SPEED_TIME` cho SSE dài hạn, `write_text_atomic` collision-free + `lstat`/`FILE_ATTRIBUTE_REPARSE_POINT`, sửa `pending_ids` `{id, name}` + `USAGE_METADATA` fallback, `build_settings_payload` bảo toàn `mcpServers`, `remove` tự dừng proxy, cùng `agy provider version|proxy|doctor|test`.

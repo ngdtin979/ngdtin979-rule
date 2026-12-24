@@ -19,6 +19,7 @@ extern lseek
 extern rename
 extern chmod
 extern stat
+extern lstat
 extern mkdir
 extern opendir
 extern readdir
@@ -28,6 +29,7 @@ extern rmdir
 extern access
 extern __errno_location
 extern clock_gettime
+extern usleep
 extern dprintf
 extern snprintf
 global sb_init
@@ -59,6 +61,7 @@ global mkdir_p
 global file_stat
 global is_regular_file
 global is_directory
+global is_real_directory
 global is_executable_file
 global read_file_all
 global read_file_tail
@@ -66,10 +69,16 @@ global write_text_atomic
 global remove_tree_rf
 global get_realtime_sec
 global get_monotonic_ms
+%ifndef WIN64
+global closesocket_fd
+%endif
 section .rodata
 fallback_home: db "/tmp", 0
-fmt_tmp_path: db "%s.tmp.%d", 0
+fmt_tmp_path: db "%s.tmp.%d.%lx", 0
 fmt_i64: db "%ld", 0
+section .bss
+align 8
+g_tmp_seq: resq 1
 section .text
 ; void sb_init(strbuf *sb, size_t initial_cap)
 sb_init:
@@ -131,9 +140,18 @@ push rbx
 push r12
 push r13
 mov rbx, rdi
+mov r13, rsi
+mov rax, 0x4000000000000000
+cmp r13, rax
+jae .fail
 mov rax, [rbx+SB_LEN]
-add rax, rsi
+add rax, r13
+jc .fail
 inc rax
+jz .fail
+mov rcx, 0x4000000000000000
+cmp rax, rcx
+ja .fail
 mov r12, [rbx+SB_CAP]
 cmp rax, r12
 jbe .ok
@@ -317,6 +335,9 @@ push r12
 push r13
 mov rbx, rdi
 mov r12, rsi
+mov rax, 0x4000000000000000
+cmp r12, rax
+jae .done_null
 lea rdi, [r12+1]
 call malloc wrt ..plt
 test rax, rax
@@ -336,6 +357,9 @@ pop r13
 pop r12
 pop rbx
 ret
+.done_null:
+xor eax, eax
+jmp .done
 ; char *cstr_dup(const char *s)
 cstr_dup:
 push rbx
@@ -609,15 +633,16 @@ jmp .loop
 ret
 ; int glob_match_case(const char *pattern, const char *text)
 glob_match_case:
+push rbx
+push rbp
+push r12
+push r13
+xor ebx, ebx
+xor ebp, ebp
 .loop:
 mov al, [rdi]
 test al, al
-jnz .not_end
-cmp byte [rsi], 0
-sete al
-movzx eax, al
-ret
-.not_end:
+jz .pat_end
 cmp al, '*'
 je .star
 cmp al, '?'
@@ -625,14 +650,20 @@ je .qmark
 cmp al, '['
 je .bracket
 mov dl, [rsi]
+test dl, dl
+jz .fail_bt
 cmp al, dl
-jne .fail
+jne .fail_bt
 inc rdi
 inc rsi
 jmp .loop
+.pat_end:
+cmp byte [rsi], 0
+je .ok
+jmp .fail_bt
 .qmark:
 cmp byte [rsi], 0
-je .fail
+je .fail_bt
 inc rdi
 inc rsi
 jmp .loop
@@ -642,24 +673,13 @@ cmp byte [rdi], '*'
 je .star
 cmp byte [rdi], 0
 je .ok
-.star_try:
-push rdi
-push rsi
-sub rsp, 8
-call glob_match_case
-add rsp, 8
-pop rsi
-pop rdi
-test eax, eax
-jnz .ok
-cmp byte [rsi], 0
-je .fail
-inc rsi
-jmp .star_try
+mov rbx, rdi
+mov rbp, rsi
+jmp .loop
 .bracket:
 mov dl, [rsi]
 test dl, dl
-jz .fail
+jz .fail_bt
 lea r8, [rdi+1]
 xor r9d, r9d
 cmp byte [r8], '!'
@@ -707,21 +727,38 @@ jmp .cls_loop
 .cls_done:
 xor r10d, r9d
 test r10d, r10d
-jz .fail
+jz .fail_bt
 lea rdi, [r8+1]
 inc rsi
 jmp .loop
 .lit_lbrack:
 cmp dl, '['
-jne .fail
+jne .fail_bt
 inc rdi
 inc rsi
 jmp .loop
+.fail_bt:
+test rbx, rbx
+jz .fail
+cmp byte [rbp], 0
+je .fail
+inc rbp
+mov rdi, rbx
+mov rsi, rbp
+jmp .loop
 .ok:
 mov eax, 1
+pop r13
+pop r12
+pop rbp
+pop rbx
 ret
 .fail:
 xor eax, eax
+pop r13
+pop r12
+pop rbp
+pop rbx
 ret
 ; void url_decode_str(const char *src, char *dst, size_t dst_cap)
 url_decode_str:
@@ -931,6 +968,14 @@ mov r13, rdx
 mov r14, rcx
 test r12, r12
 jz .zero
+test r13, r13
+jnz .a_ok
+lea r13, [rel fallback_home+4]
+.a_ok:
+test r14, r14
+jnz .b_ok
+lea r14, [rel fallback_home+4]
+.b_ok:
 mov rdi, r13
 call strlen wrt ..plt
 mov r15, rax
@@ -949,7 +994,7 @@ inc rdx
 jmp .cp_a
 .slash:
 test rdx, rdx
-jz .cp_b
+jz .cp_b_loop
 cmp byte [rbx+rdx-1], '/'
 je .cp_b
 %ifdef WIN64
@@ -1065,9 +1110,10 @@ mov esi, r12d
 call mkdir wrt ..plt
 test eax, eax
 jz .ok
-call __errno_location wrt ..plt
-cmp dword [rax], 17
-je .ok
+mov rdi, rbx
+call is_directory
+test eax, eax
+jnz .ok
 mov rdi, rbx
 call free wrt ..plt
 jmp .fail
@@ -1111,6 +1157,24 @@ is_directory:
 sub rsp, 152
 lea rsi, [rsp]
 call stat wrt ..plt
+test eax, eax
+jnz .no
+mov eax, [rsp+STAT_OFF_MODE]
+and eax, S_IFMT
+cmp eax, S_IFDIR
+sete al
+movzx eax, al
+jmp .done
+.no:
+xor eax, eax
+.done:
+add rsp, 152
+ret
+; int is_real_directory(const char *path)
+is_real_directory:
+sub rsp, 152
+lea rsi, [rsp]
+call lstat wrt ..plt
 test eax, eax
 jnz .no
 mov eax, [rsp+STAT_OFF_MODE]
@@ -1367,12 +1431,19 @@ mov rdi, rbx
 call free wrt ..plt
 call getpid wrt ..plt
 mov r8d, eax
+mov eax, 1
+lock xadd [rel g_tmp_seq], rax
+mov r9, rax
 lea rdi, [rsp]
 mov esi, 4096
 lea rdx, [rel fmt_tmp_path]
 mov rcx, r12
 xor eax, eax
 call snprintf wrt ..plt
+cmp eax, 0
+jle .fail
+cmp eax, 4096
+jge .fail
 mov edx, 0x1A4
 test r15d, r15d
 jle .do_open
@@ -1410,17 +1481,40 @@ jmp .fail
 .wclose:
 mov edi, ebx
 call close wrt ..plt
+test eax, eax
+jz .wclosed_ok
+lea rdi, [rsp]
+call unlink wrt ..plt
+jmp .fail
+.wclosed_ok:
 test r15d, r15d
 jle .do_rename
 lea rdi, [rsp]
 mov esi, r15d
 call chmod wrt ..plt
 .do_rename:
+%ifdef WIN64
+xor ebp, ebp
+.ren_retry:
+lea rdi, [rsp]
+mov rsi, r12
+call rename wrt ..plt
+test eax, eax
+jz .ren_ok
+inc ebp
+cmp ebp, 5
+jae .fail_unlink
+mov edi, 10000
+call usleep wrt ..plt
+jmp .ren_retry
+.ren_ok:
+%else
 lea rdi, [rsp]
 mov rsi, r12
 call rename wrt ..plt
 test eax, eax
 jnz .fail_unlink
+%endif
 test r15d, r15d
 jle .ok
 mov rdi, r12
@@ -1445,12 +1539,19 @@ pop rbx
 ret
 ; int remove_tree_rf(const char *path)
 remove_tree_rf:
+xor esi, esi
+; int remove_tree_rf_depth(const char *path, int depth)
+remove_tree_rf_depth:
 push rbx
 push r12
 push r13
+push r14
 ALLOC_STACK 4112
 mov r12, rdi
-call is_directory
+mov r14d, esi
+cmp r14d, 64
+jae .done0
+call is_real_directory
 test eax, eax
 jnz .is_dir
 mov rdi, r12
@@ -1486,7 +1587,8 @@ mov rdx, r12
 mov rcx, r13
 call path_join
 lea rdi, [rsp]
-call remove_tree_rf
+lea esi, [r14d+1]
+call remove_tree_rf_depth
 jmp .dloop
 .dclose:
 mov rdi, rbx
@@ -1501,10 +1603,15 @@ jmp .done
 xor eax, eax
 .done:
 add rsp, 4112
+pop r14
 pop r13
 pop r12
 pop rbx
 ret
+%ifndef WIN64
+closesocket_fd:
+jmp close wrt ..plt
+%endif
 ; int64_t get_realtime_sec(void)
 get_realtime_sec:
 sub rsp, 24

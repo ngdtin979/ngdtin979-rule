@@ -17,7 +17,7 @@ extern unlink
 extern chmod
 extern socket
 extern bind
-extern close
+extern closesocket_fd
 extern htons
 extern inet_pton
 extern sb_init
@@ -169,6 +169,7 @@ s_k_static: db "static_models", 0
 s_k_authtype: db "auth_type", 0
 ; env lookup keys
 k_AGY_PROVIDER_API_KEY: db "AGY_PROVIDER_API_KEY", 0
+k_VILAO_API_KEY: db "VILAO_API_KEY", 0
 k_API_KEY: db "API_KEY", 0
 k_AGY_PROVIDER_UPSTREAM_BASE: db "AGY_PROVIDER_UPSTREAM_BASE", 0
 k_UPSTREAM_BASE: db "UPSTREAM_BASE", 0
@@ -742,6 +743,30 @@ jmp .trim_r
 .chk_comment:
 cmp byte [r14], '#'
 je .line_loop
+; strip optional leading "export " or "export\t"
+mov rdx, r15
+sub rdx, r14
+cmp rdx, 7
+jb .find_eq_start
+cmp dword [r14], 0x6F707865
+jne .find_eq_start
+cmp word [r14+4], 0x7472
+jne .find_eq_start
+mov al, [r14+6]
+cmp al, ' '
+je .skip_exp
+cmp al, 9
+jne .find_eq_start
+.skip_exp:
+add r14, 7
+.exp_ws:
+cmp r14, r15
+jae .line_loop
+cmp byte [r14], ' '
+ja .find_eq_start
+inc r14
+jmp .exp_ws
+.find_eq_start:
 ; find '='
 mov rbp, r14
 .find_eq:
@@ -780,17 +805,105 @@ jmp .v_tl
 mov rax, r15
 sub rax, r8
 cmp rax, 2
-jb .mk_val
+jb .unq_val
 mov cl, [r8]
 cmp cl, "'"
-je .chk_q
+je .sq_val
 cmp cl, '"'
-jne .mk_val
-.chk_q:
-cmp [r15-1], cl
-jne .mk_val
-inc r8
+je .dq_val
+.unq_val:
+; strip inline " #..." or "\t#..."
+mov r9, r8
+.unq_hash:
+cmp r9, r15
+jae .unq_tr
+cmp byte [r9], '#'
+jne .unq_hn
+cmp r9, r8
+je .unq_cut
+mov al, [r9-1]
+cmp al, ' '
+je .unq_cut
+cmp al, 9
+je .unq_cut
+.unq_hn:
+inc r9
+jmp .unq_hash
+.unq_cut:
+mov r15, r9
+.unq_tr:
+cmp r15, r8
+jbe .empty_val
+cmp byte [r15-1], ' '
+ja .mk_val
 dec r15
+jmp .unq_tr
+.sq_val:
+inc r8
+mov r9, r8
+.sq_scan:
+cmp r9, r15
+jae .mk_val
+cmp byte [r9], "'"
+je .sq_end
+inc r9
+jmp .sq_scan
+.sq_end:
+mov r15, r9
+jmp .mk_val
+.dq_val:
+inc r8
+mov rdx, r15
+sub rdx, r8
+lea rdi, [rdx+1]
+call malloc wrt ..plt
+test rax, rax
+jz .mk_val
+mov r9, rax
+xor ecx, ecx
+.dq_scan:
+cmp r8, r15
+jae .dq_done
+mov al, [r8]
+cmp al, '"'
+je .dq_done
+cmp al, '\'
+jne .dq_emit
+inc r8
+cmp r8, r15
+jae .dq_done
+mov al, [r8]
+cmp al, 'n'
+jne .dq_er
+mov al, 10
+jmp .dq_emit
+.dq_er:
+cmp al, 'r'
+jne .dq_et
+mov al, 13
+jmp .dq_emit
+.dq_et:
+cmp al, 't'
+jne .dq_emit
+mov al, 9
+.dq_emit:
+mov [r9+rcx], al
+inc rcx
+inc r8
+jmp .dq_scan
+.dq_done:
+mov byte [r9+rcx], 0
+mov rdi, [rsp]
+mov rsi, r9
+mov rdx, rcx
+call json_new_str_n
+push rax
+sub rsp, 8
+mov rdi, r9
+call free wrt ..plt
+add rsp, 8
+pop rax
+jmp .set_kv
 .mk_val:
 mov rdx, r15
 sub rdx, r8
@@ -1841,9 +1954,9 @@ mov edi, AF_INET
 mov esi, SOCK_STREAM
 xor edx, edx
 call socket wrt ..plt
-test eax, eax
-js .no_sock
-mov r8d, eax
+cmp rax, -1
+je .no_sock
+mov r8, rax
 mov qword [rsp], 0
 mov qword [rsp+8], 0
 mov word [rsp], AF_INET
@@ -1862,7 +1975,7 @@ sub rsp, 8
 call inet_pton wrt ..plt
 add rsp, 8
 pop r8
-mov edi, r8d
+mov rdi, r8
 lea rsi, [rsp]
 mov edx, 16
 push r8
@@ -1871,8 +1984,8 @@ call bind wrt ..plt
 mov ebx, eax
 add rsp, 8
 pop r8
-mov edi, r8d
-call close wrt ..plt
+mov rdi, r8
+call closesocket_fd
 test ebx, ebx
 sete al
 movzx eax, al
@@ -2506,12 +2619,38 @@ call sb_append_char
 movzx eax, byte [r15]
 test al, al
 jz .dq_close
+cmp al, '\'
+je .dq_esc_bs
 cmp al, '"'
-jne .dq_ch
+je .dq_esc_q
+cmp al, 10
+je .dq_esc_nl
+cmp al, 13
+je .dq_esc_cr
+jmp .dq_ch
+.dq_esc_bs:
+lea rdi, [rsp+72]
+mov esi, '\'
+call sb_append_char
+mov eax, '\'
+jmp .dq_ch
+.dq_esc_q:
 lea rdi, [rsp+72]
 mov esi, '\'
 call sb_append_char
 mov eax, '"'
+jmp .dq_ch
+.dq_esc_nl:
+lea rdi, [rsp+72]
+mov esi, '\'
+call sb_append_char
+mov eax, 'n'
+jmp .dq_ch
+.dq_esc_cr:
+lea rdi, [rsp+72]
+mov esi, '\'
+call sb_append_char
+mov eax, 'r'
 .dq_ch:
 lea rdi, [rsp+72]
 mov esi, eax
@@ -3651,7 +3790,30 @@ mov r14, [rsp+320]
 test r14, r14
 jz .use_res_up
 cmp byte [r14], 0
-jne .norm_up
+je .use_res_up
+mov rcx, r14
+.up_ctl:
+mov al, [rcx]
+test al, al
+jz .up_ctl_ok
+cmp al, 32
+jb .bad_fmt
+cmp al, 127
+je .bad_fmt
+inc rcx
+jmp .up_ctl
+.up_ctl_ok:
+mov rdi, r14
+lea rsi, [rel s_http_pfx]
+call cstr_istarts_with
+test eax, eax
+jnz .norm_up
+mov rdi, r14
+lea rsi, [rel s_https_pfx]
+call cstr_istarts_with
+test eax, eax
+jnz .norm_up
+jmp .bad_fmt
 .use_res_up:
 mov r14, [rsp+72+RENV_UPSTREAM]
 .norm_up:
@@ -3751,7 +3913,8 @@ ret
 ; int clear_provider_key(const provider_manifest_t *m)
 clear_provider_key:
 push rbx
-sub rsp, 112
+push r12
+sub rsp, 120
 ; [0..31]=arena, [32..103]=ppaths
 mov rbx, rdi
 mov rdi, rsp
@@ -3764,6 +3927,37 @@ mov rdi, [rsp+32+PPATH_ENV_FILE]
 call is_regular_file
 test eax, eax
 jz .no
+mov rdi, rsp
+mov rsi, [rsp+32+PPATH_ENV_FILE]
+call load_env_file
+mov r12, rax
+test r12, r12
+jz .do_unlink
+mov rdi, r12
+lea rsi, [rel k_AGY_PROVIDER_API_KEY]
+call json_obj_remove
+mov rdi, r12
+lea rsi, [rel k_API_KEY]
+call json_obj_remove
+mov rdi, r12
+lea rsi, [rel k_VILAO_API_KEY]
+call json_obj_remove
+lea rsi, [rbx+PM_ENV_KEY_VAR]
+cmp byte [rsi], 0
+je .chk_rem
+mov rdi, r12
+call json_obj_remove
+.chk_rem:
+cmp qword [r12+JVAL_COUNT], 0
+jle .do_unlink
+mov rdi, rsp
+mov rsi, rbx
+mov rdx, r12
+mov rcx, [rsp+32+PPATH_ENV_FILE]
+call write_provider_env_values
+mov ebx, eax
+jmp .done
+.do_unlink:
 mov rdi, [rsp+32+PPATH_ENV_FILE]
 call unlink wrt ..plt
 mov ebx, 1
@@ -3774,7 +3968,8 @@ xor ebx, ebx
 mov rdi, rsp
 call arena_destroy
 mov eax, ebx
-add rsp, 112
+add rsp, 120
+pop r12
 pop rbx
 ret
 ; int add_custom_provider(arena, provider_id, manifest_obj, out_manifest, out_path_ptr, err_buf, err_cap)

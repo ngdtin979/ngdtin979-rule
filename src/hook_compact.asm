@@ -49,6 +49,7 @@ s_k_type: db "type", 0
 s_planner: db "PLANNER_RESPONSE", 0
 s_k_in_tok: db "input_tokens", 0
 s_k_cache_tok: db "cache_read_tokens", 0
+s_k_out_tok: db "output_tokens", 0
 s_k_last_tok: db "last_tokens", 0
 s_k_last_bkt: db "last_bucket", 0
 s_k_last_stp: db "last_step", 0
@@ -76,7 +77,7 @@ test rdi, rdi
 jz .ret_zero
 cmp byte [rdi], 0
 je .ret_zero
-mov esi, 65536
+mov esi, 262144
 lea rdx, [rsp+40]
 call read_file_tail
 test rax, rax
@@ -156,6 +157,11 @@ call json_obj_get_int
 mov r14, rax
 mov rdi, rbp
 lea rsi, [rel s_k_cache_tok]
+xor edx, edx
+call json_obj_get_int
+add r14, rax
+mov rdi, rbp
+lea rsi, [rel s_k_out_tok]
 xor edx, edx
 call json_obj_get_int
 add r14, rax
@@ -360,6 +366,8 @@ mov r13, rax
 .got_conv_state:
 ; r15=last_tokens, r12=last_bucket, r13=last_step
 mov rax, [rsp+104]
+test rax, rax
+jle .emit_empty
 cmp rax, [rsp+88]
 jge .above_thresh
 ; below threshold: reset if context_tokens * 10 <= last_tokens * 6
@@ -396,6 +404,8 @@ jnz .do_emit_reminder
 cmp rbx, r12
 jg .do_emit_reminder
 mov rax, [rsp+112]
+cmp rax, r13
+jl .do_emit_reminder
 sub rax, r13
 cmp rax, [rsp+96]
 jl .emit_empty

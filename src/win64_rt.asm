@@ -10,6 +10,7 @@ extern __imp_MultiByteToWideChar
 extern __imp_GetEnvironmentStringsW
 extern __imp_FreeEnvironmentStringsW
 extern __imp_GetModuleFileNameA
+extern __imp_GetLastError
 extern __imp_GetFileAttributesA
 extern __imp_GetFileAttributesExA
 extern __imp_CreateDirectoryA
@@ -115,6 +116,7 @@ global close
 global lseek
 global access
 global stat
+global lstat
 global unlink
 global chmod
 global mkdir
@@ -150,6 +152,7 @@ global accept
 global recv
 global send
 global shutdown
+global closesocket_fd
 global htons
 global ntohs
 global inet_pton
@@ -826,29 +829,28 @@ call [rel __imp__lseeki64]
 add rsp, 40
 ret
 close:
-push rbx
-sub rsp, 48
-mov rbx, rdi
-mov dword [rsp+36], 0
-mov dword [rsp+40], 4
-mov rcx, rbx
-mov edx, 0xFFFF
-mov r8d, 0x1008
-lea r9, [rsp+36]
-lea rax, [rsp+40]
-mov [rsp+32], rax
-call [rel __imp_getsockopt]
-test eax, eax
-jnz .crt
-mov rcx, rbx
-call [rel __imp_closesocket]
-jmp .done
-.crt:
-mov ecx, ebx
+sub rsp, 40
+test edi, edi
+js .bad_close
+mov ecx, edi
 call [rel __imp__close]
-.done:
-add rsp, 48
-pop rbx
+add rsp, 40
+ret
+.bad_close:
+mov eax, -1
+add rsp, 40
+ret
+closesocket_fd:
+sub rsp, 40
+cmp rdi, -1
+je .bad_sock
+mov rcx, rdi
+call [rel __imp_closesocket]
+add rsp, 40
+ret
+.bad_sock:
+mov eax, -1
+add rsp, 40
 ret
 access:
 sub rsp, 40
@@ -869,11 +871,18 @@ mov eax, -1
 add rsp, 40
 ret
 stat:
+xor edx, edx
+jmp win64_stat_impl
+lstat:
+mov edx, 1
+win64_stat_impl:
 push rbx
 push r12
-sub rsp, 120
+push r13
+sub rsp, 112
 ; [0..31]=shadow, [32..67]=WIN32_FILE_ATTRIBUTE_DATA(36B), [72..87]=clean_buf ptr if trimmed
 mov rbx, rsi
+mov r13d, edx
 test rdi, rdi
 jz .fail
 test rbx, rbx
@@ -925,6 +934,13 @@ xor edx, edx
 mov r8d, STAT_SIZE
 call [rel __imp_memset]
 mov eax, [rsp+32]
+test r13d, r13d
+jz .norm_mode
+test eax, 0x400
+jz .norm_mode
+mov edx, 0xA1FF
+jmp .mode_ok
+.norm_mode:
 mov edx, S_IFREG | 0x1A4
 test eax, 0x10
 jz .mode_ok
@@ -957,22 +973,39 @@ jmp .done
 .fail:
 mov eax, -1
 .done:
-add rsp, 120
+add rsp, 112
+pop r13
 pop r12
 pop rbx
 ret
 unlink:
-sub rsp, 40
-mov rcx, rdi
+push rbx
+sub rsp, 32
+mov rbx, rdi
+mov rcx, rbx
 call [rel __imp_DeleteFileA]
 test eax, eax
-jz .fail
+jnz .u_ok
+mov rcx, rbx
+call [rel __imp_GetFileAttributesA]
+cmp eax, -1
+je .u_fail
+and eax, 0x410
+cmp eax, 0x410
+jne .u_fail
+mov rcx, rbx
+call [rel __imp_RemoveDirectoryA]
+test eax, eax
+jz .u_fail
+.u_ok:
 xor eax, eax
-add rsp, 40
+add rsp, 32
+pop rbx
 ret
-.fail:
+.u_fail:
 mov eax, -1
-add rsp, 40
+add rsp, 32
+pop rbx
 ret
 chmod:
 xor eax, eax
@@ -1151,13 +1184,19 @@ add rsp, 32
 pop rbx
 ret
 gmtime_r:
-sub rsp, 40
+push rbx
+sub rsp, 32
+mov rbx, rsi
 mov rcx, rsi
 mov rdx, rdi
-mov r8, rsi
 call [rel __imp__gmtime64_s]
-mov rax, r8
-add rsp, 40
+test eax, eax
+mov rax, rbx
+jz .gm_ok
+xor eax, eax
+.gm_ok:
+add rsp, 32
+pop rbx
 ret
 strftime:
 sub rsp, 40
@@ -1212,17 +1251,17 @@ pop rbx
 ret
 usleep:
 sub rsp, 40
-mov eax, edi
+mov rax, rdi
 xor edx, edx
-mov ecx, 1000
-div ecx
-test eax, eax
+mov rcx, 1000
+div rcx
+test rax, rax
 jnz .sl
-test edi, edi
+test rdi, rdi
 jz .sl
 mov eax, 1
 .sl:
-mov ecx, eax
+mov rcx, rax
 call [rel __imp_Sleep]
 xor eax, eax
 add rsp, 40
@@ -1277,6 +1316,10 @@ xor eax, eax
 add rsp, 40
 ret
 pthread_attr_init:
+test rdi, rdi
+jz .pa_ok
+mov qword [rdi], 0
+.pa_ok:
 xor eax, eax
 ret
 pthread_attr_setdetachstate:
@@ -1386,9 +1429,9 @@ ret
 setsockopt:
 push rbx
 sub rsp, 48
-; orig SysV: edi=fd, esi=level, edx=optname, rcx=optval, r8d=optlen
+; orig SysV: rdi=fd, esi=level, edx=optname, rcx=optval, r8d=optlen
 mov r10, rcx
-mov ecx, edi
+mov rcx, rdi
 mov eax, esi
 cmp eax, 1
 jne .lvl_ok
@@ -1399,7 +1442,7 @@ cmp eax, 0xFFFF
 jne .opt_ok
 cmp ebx, 2
 jne .opt_ok
-mov ebx, 4
+mov ebx, -5
 .opt_ok:
 mov edx, eax
 mov r9, r10
@@ -1615,19 +1658,55 @@ inc r15
 .no_sp:
 mov byte [r15], 34
 inc r15
+xor ecx, ecx
 .ch:
 mov al, [rbp]
 test al, al
-jz .end_q
+jz .end_q_bs
+cmp al, 92
+jne .not_bs
+inc ecx
+inc rbp
+jmp .ch
+.not_bs:
 cmp al, 34
-jne .cp_ch
+jne .emit_bs_norm
+; emit 2*ecx + 1 backslashes then '"'
+add ecx, ecx
+inc ecx
+.bs_q_loop:
+test ecx, ecx
+jz .emit_q_ch
 mov byte [r15], 92
 inc r15
+dec ecx
+jmp .bs_q_loop
+.emit_q_ch:
+mov byte [r15], 34
+inc r15
+inc rbp
+jmp .ch
+.emit_bs_norm:
+test ecx, ecx
+jz .cp_ch
+mov byte [r15], 92
+inc r15
+dec ecx
+jmp .emit_bs_norm
 .cp_ch:
 mov [r15], al
 inc r15
 inc rbp
 jmp .ch
+.end_q_bs:
+add ecx, ecx
+.end_bs_loop:
+test ecx, ecx
+jz .end_q
+mov byte [r15], 92
+inc r15
+dec ecx
+jmp .end_bs_loop
 .end_q:
 mov byte [r15], 34
 inc r15

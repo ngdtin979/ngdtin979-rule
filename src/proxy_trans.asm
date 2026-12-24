@@ -57,6 +57,7 @@ global normalize_gemini_payload
 global map_thinking_to_reasoning_effort
 global compute_prompt_cache_key
 global strip_openai_cache_control
+global strip_openai_reasoning_content
 global next_lower_reasoning_effort
 global map_openai_finish_reason
 global convert_openai_usage_to_gemini
@@ -116,6 +117,15 @@ s_k_genCfg: db "generationConfig", 0
 s_k_maxOutTok: db "maxOutputTokens", 0
 s_k_respJsonSch: db "responseJsonSchema", 0
 s_k_respSchema: db "responseSchema", 0
+s_k_defs: db "$defs", 0
+s_k_definitions: db "definitions", 0
+s_k_in_tok: db "input_tokens", 0
+s_k_out_tok: db "output_tokens", 0
+s_k_cache_read_in: db "cache_read_input_tokens", 0
+s_app_pdf: db "application/pdf", 0
+s_k_filename: db "filename", 0
+s_doc_pdf: db "document.pdf", 0
+s_k_file: db "file", 0
 s_k_thinkCfg: db "thinkingConfig", 0
 s_k_thinkLvl: db "thinkingLevel", 0
 s_k_thinkBdg: db "thinkingBudget", 0
@@ -255,7 +265,9 @@ mov esi, 512
 call sb_init
 test rbx, rbx
 jz .collapse
-xor r12d, r12d
+mov rdi, rbx
+call strlen wrt ..plt
+lea r12, [rbx+rax]
 mov r13, rbx
 .scan:
 mov al, [r13]
@@ -265,6 +277,10 @@ jz .collapse
 mov rdx, [rsp+32]
 test rdx, rdx
 jz .chk_pfx
+mov rax, r12
+sub rax, r13
+cmp rax, rdx
+jb .chk_pfx
 mov rdi, r13
 mov rsi, [rsp+24]
 call memcmp wrt ..plt
@@ -588,6 +604,51 @@ mov ecx, 1
 call json_obj_set_bool
 jmp .obj_next
 .normal_rec:
+; if key is "properties", "$defs", or "definitions" and val is J_OBJ, preserve child keys verbatim
+cmp qword [r14+JVAL_TYPE], J_OBJ
+jne .normal_rec_val
+mov rdi, r13
+lea rsi, [rel s_k_props]
+call strcmp wrt ..plt
+test eax, eax
+jz .preserve_map
+mov rdi, r13
+lea rsi, [rel s_k_defs]
+call strcmp wrt ..plt
+test eax, eax
+jz .preserve_map
+mov rdi, r13
+lea rsi, [rel s_k_definitions]
+call strcmp wrt ..plt
+test eax, eax
+jnz .normal_rec_val
+.preserve_map:
+mov rdi, [rsp]
+call json_new_obj
+mov rbp, rax
+mov r15, [r14+JVAL_VAL]
+.pm_loop:
+test r15, r15
+jz .pm_done
+mov rdi, [rsp]
+mov rsi, [r15+JKV_VAL]
+mov edx, [rsp+16]
+call sanitize_json_schema
+mov rdi, [rsp]
+mov rsi, rbp
+mov rdx, [r15+JKV_KEY]
+mov rcx, rax
+call json_obj_set
+mov r15, [r15+JKV_NEXT]
+jmp .pm_loop
+.pm_done:
+mov rdi, [rsp]
+mov rsi, [rsp+8]
+mov rdx, r13
+mov rcx, rbp
+call json_obj_set
+jmp .obj_next
+.normal_rec_val:
 mov rdi, [rsp]
 mov rsi, r14
 mov edx, [rsp+16]
@@ -664,6 +725,20 @@ lea rdx, [rel s_k_type]
 lea rcx, [rel s_k_object]
 call json_obj_set_str
 .chk_props:
+; lowercase "type" if string (e.g. "OBJECT" -> "object") and strip "nullable": true
+mov rdi, r12
+lea rsi, [rel s_k_type]
+call json_obj_get
+test rax, rax
+jz .chk_props_obj
+cmp qword [rax+JVAL_TYPE], J_STR
+jne .chk_props_obj
+mov rdi, [rax+JVAL_VAL]
+call cstr_lower_inplace
+.chk_props_obj:
+mov rdi, r12
+lea rsi, [rel s_k_nullable]
+call json_obj_remove
 mov rdi, r12
 lea rsi, [rel s_k_type]
 lea rdx, [rel s_empty]
@@ -1313,6 +1388,11 @@ mov rdi, rsp
 lea rsi, [rel s_xhigh]
 call strcmp wrt ..plt
 test eax, eax
+jz .is_max_or_xhigh
+mov rdi, rsp
+lea rsi, [rel s_high]
+call strcmp wrt ..plt
+test eax, eax
 jnz .empty
 .is_max_or_xhigh:
 ; mentions_value check
@@ -1349,11 +1429,19 @@ mov rdi, rsp
 lea rsi, [rel s_max]
 call strcmp wrt ..plt
 test eax, eax
-jnz .ret_high
+jnz .chk_xh_step
 lea rax, [rel s_xhigh]
 jmp .done
-.ret_high:
+.chk_xh_step:
+mov rdi, rsp
+lea rsi, [rel s_xhigh]
+call strcmp wrt ..plt
+test eax, eax
+jnz .ret_med
 lea rax, [rel s_high]
+jmp .done
+.ret_med:
+lea rax, [rel s_medium]
 jmp .done
 .empty:
 lea rax, [rel s_empty]
@@ -1555,6 +1643,54 @@ ret
 lea rax, [rel s_SAFETY]
 pop rbx
 ret
+; jval_t *strip_openai_reasoning_content(arena_t *a, const jval_t *payload, int *out_changed)
+strip_openai_reasoning_content:
+push rbx
+push rbp
+push r12
+push r13
+sub rsp, 24
+mov [rsp], rdi
+mov r12, rdx
+mov qword [rsp+16], 0
+call json_deep_clone
+mov [rsp+8], rax
+mov rdi, rax
+lea rsi, [rel s_k_messages]
+call json_obj_get
+test rax, rax
+jz .sr_done
+cmp qword [rax+JVAL_TYPE], J_ARR
+jne .sr_done
+mov r13, [rax+JVAL_VAL]
+.sr_loop:
+test r13, r13
+jz .sr_done
+mov rbx, [r13+JELEM_VAL]
+cmp qword [rbx+JVAL_TYPE], J_OBJ
+jne .sr_next
+mov rdi, rbx
+lea rsi, [rel s_k_reasoning_content]
+call json_obj_remove
+test eax, eax
+jz .sr_next
+mov qword [rsp+16], 1
+.sr_next:
+mov r13, [r13+JELEM_NEXT]
+jmp .sr_loop
+.sr_done:
+test r12, r12
+jz .sr_ret
+mov eax, [rsp+16]
+mov [r12], eax
+.sr_ret:
+mov rax, [rsp+8]
+add rsp, 24
+pop r13
+pop r12
+pop rbp
+pop rbx
+ret
 ; jval_t *convert_openai_usage_to_gemini(arena_t *a, const jval_t *usage)
 convert_openai_usage_to_gemini:
 push rbx
@@ -1575,11 +1711,27 @@ lea rsi, [rel s_k_prompt_tok]
 xor edx, edx
 call json_obj_get_int
 mov r13, rax
+test r13, r13
+jnz .got_ptok
+mov rdi, r12
+lea rsi, [rel s_k_in_tok]
+xor edx, edx
+call json_obj_get_int
+mov r13, rax
+.got_ptok:
 mov rdi, r12
 lea rsi, [rel s_k_comp_tok]
 xor edx, edx
 call json_obj_get_int
 mov r14, rax
+test r14, r14
+jnz .got_ctok
+mov rdi, r12
+lea rsi, [rel s_k_out_tok]
+xor edx, edx
+call json_obj_get_int
+mov r14, rax
+.got_ctok:
 mov rdi, r12
 lea rsi, [rel s_k_tot_tok]
 lea rdx, [r13+r14]
@@ -1601,13 +1753,26 @@ call json_obj_get_int
 mov rbp, rax
 .chk_hit:
 test rbp, rbp
-jnz .chk_reas
+jnz .chk_anth_cache
 mov rdi, r12
 lea rsi, [rel s_k_pc_hit_tok]
 xor edx, edx
 call json_obj_get_int
 mov rbp, rax
+.chk_anth_cache:
+mov rdi, r12
+lea rsi, [rel s_k_cache_read_in]
+xor edx, edx
+call json_obj_get_int
+test rax, rax
+jle .chk_reas
+add rbp, rax
+add r13, rax
 .chk_reas:
+cmp r13, rbp
+jge .ptok_norm
+add r13, rbp
+.ptok_norm:
 xor ecx, ecx
 mov rdi, r12
 lea rsi, [rel s_k_comp_det]
@@ -1621,6 +1786,14 @@ lea rsi, [rel s_k_reas_tok]
 xor edx, edx
 call json_obj_get_int
 mov rcx, rax
+cmp rcx, 0
+jle .mk_meta
+cmp r14, rcx
+jl .mk_meta
+lea rax, [r13+r14]
+cmp rax, r15
+jne .mk_meta
+sub r14, rcx
 .mk_meta:
 push rcx
 sub rsp, 8
@@ -2426,20 +2599,78 @@ lea rdx, [rel s_empty]
 call json_obj_get_str
 cmp byte [rax], 0
 jne .fr_have_id
-; pop first from pending_ids or synthesize
+; pop first matching name (or head) from pending_ids or synthesize
+mov rdi, rbx
+lea rsi, [rel s_k_name]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov r9, rax
 mov rcx, [rsp+80]
 mov r8, [rcx+JVAL_VAL]
 test r8, r8
 jz .synth_fr_id
-mov r9, [r8+JELEM_VAL]
-mov rax, [r8+JELEM_NEXT]
+xor r10d, r10d
+cmp byte [r9], 0
+je .pop_head_pid
+mov r11, r8
+.find_pid_name:
+test r11, r11
+jz .pop_head_pid
+mov rdi, [r11+JELEM_VAL]
+cmp qword [rdi+JVAL_TYPE], J_OBJ
+jne .fpn_next
+lea rsi, [rel s_k_name]
+lea rdx, [rel s_empty]
+push r9
+push r10
+push r11
+call json_obj_get_str
+pop r11
+pop r10
+pop r9
+mov rdi, rax
+mov rsi, r9
+push r9
+push r10
+push r11
+call strcmp wrt ..plt
+pop r11
+pop r10
+pop r9
+test eax, eax
+jz .unlink_pid_node
+.fpn_next:
+mov r10, r11
+mov r11, [r11+JELEM_NEXT]
+jmp .find_pid_name
+.pop_head_pid:
+mov r11, r8
+xor r10d, r10d
+.unlink_pid_node:
+mov rax, [r11+JELEM_NEXT]
+test r10, r10
+jnz .unlink_mid_pid
 mov [rcx+JVAL_VAL], rax
+jmp .chk_tail_pid
+.unlink_mid_pid:
+mov [r10+JELEM_NEXT], rax
+.chk_tail_pid:
 test rax, rax
 jnz .dec_pid
-mov qword [rcx+JVAL_TAIL], 0
+mov [rcx+JVAL_TAIL], r10
 .dec_pid:
 dec qword [rcx+JVAL_COUNT]
-mov r8, [r9+JVAL_VAL]
+mov rdi, [r11+JELEM_VAL]
+cmp qword [rdi+JVAL_TYPE], J_OBJ
+jne .pid_str_val
+lea rsi, [rel s_k_id]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+jmp .store_fr_id
+.pid_str_val:
+mov rax, [rdi+JVAL_VAL]
+.store_fr_id:
+mov [rsp+256], rax
 jmp .got_fr_id
 .synth_fr_id:
 lea rdi, [rsp+224]
@@ -2625,11 +2856,37 @@ call arena_strdup
 .fc_have_id:
 mov rbx, rax
 mov rdi, [rsp]
-mov rsi, rbx
-call json_new_str
+call json_new_obj
+mov r8, rax
+mov rdi, [rsp]
+mov rsi, r8
+lea rdx, [rel s_k_id]
+mov rcx, rbx
+push r8
+sub rsp, 8
+call json_obj_set_str
+add rsp, 8
+pop r8
+mov rdi, r14
+lea rsi, [rel s_k_name]
+lea rdx, [rel s_empty]
+push r8
+sub rsp, 8
+call json_obj_get_str
+add rsp, 8
+pop r8
+mov rdi, [rsp]
+mov rsi, r8
+lea rdx, [rel s_k_name]
+mov rcx, rax
+push r8
+sub rsp, 8
+call json_obj_set_str
+add rsp, 8
+pop r8
 mov rdi, [rsp]
 mov rsi, [rsp+80]
-mov rdx, rax
+mov rdx, r8
 call json_arr_append
 ; args_str
 lea rdi, [rsp+112]
@@ -2806,9 +3063,9 @@ je .up_next
 mov [rsp+264], rax
 mov rdi, [rsp+256]
 lea rsi, [rel s_img_pfx]
-call cstr_starts_with
+call cstr_istarts_with
 test eax, eax
-jz .up_bin_lbl
+jz .up_chk_pdf
 mov ebx, 1
 lea rdi, [rsp+112]
 call sb_reset
@@ -2846,6 +3103,61 @@ call json_obj_set_str
 mov rdi, [rsp]
 mov rsi, [rsp+280]
 lea rdx, [rel s_k_imageUrl]
+mov rcx, [rsp+272]
+call json_obj_set
+mov rdi, [rsp]
+mov rsi, rbp
+mov rdx, [rsp+280]
+call json_arr_append
+jmp .up_next
+.up_chk_pdf:
+mov rdi, [rsp+256]
+lea rsi, [rel s_app_pdf]
+call cstr_istarts_with
+test eax, eax
+jz .up_bin_lbl
+mov ebx, 1
+lea rdi, [rsp+112]
+call sb_reset
+lea rdi, [rsp+112]
+lea rsi, [rel s_k_data]
+call sb_append_cstr
+lea rdi, [rsp+112]
+mov esi, ':'
+call sb_append_char
+lea rdi, [rsp+112]
+mov rsi, [rsp+256]
+call sb_append_cstr
+lea rdi, [rsp+112]
+lea rsi, [rel s_b64_mid]
+call sb_append_cstr
+lea rdi, [rsp+112]
+mov rsi, [rsp+264]
+call sb_append_cstr
+mov rdi, [rsp]
+call json_new_obj
+mov [rsp+272], rax
+mov rdi, [rsp]
+mov rsi, rax
+lea rdx, [rel s_k_filename]
+lea rcx, [rel s_doc_pdf]
+call json_obj_set_str
+mov rdi, [rsp]
+mov rsi, [rsp+272]
+lea rdx, [rel s_k_fileData]
+mov rcx, [rsp+112+SB_DATA]
+call json_obj_set_str
+mov rdi, [rsp]
+call json_new_obj
+mov [rsp+280], rax
+mov rdi, [rsp]
+mov rsi, rax
+lea rdx, [rel s_k_type]
+lea rcx, [rel s_k_file]
+call json_obj_set_str
+mov rdi, [rsp]
+mov rsi, [rsp+280]
+lea rdx, [rel s_k_file]
 mov rcx, [rsp+272]
 call json_obj_set
 mov rdi, [rsp]
@@ -3428,12 +3740,18 @@ lea rdx, [rel s_empty]
 call json_obj_get_str
 mov rdi, rax
 lea rsi, [rel s_k_appJson]
-call strcmp wrt ..plt
+call cstr_istarts_with
 test eax, eax
-jnz .claude_turn_cache
+jz .claude_turn_cache
 mov rdi, r12
 lea rsi, [rel s_k_respSchema]
 call json_obj_get
+test rax, rax
+jnz .chk_rf_obj
+mov rdi, r12
+lea rsi, [rel s_k_respJsonSch]
+call json_obj_get
+.chk_rf_obj:
 test rax, rax
 jz .rf_obj
 cmp qword [rax+JVAL_TYPE], J_OBJ

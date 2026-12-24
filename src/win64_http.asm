@@ -16,6 +16,8 @@ extern __imp_WinHttpCloseHandle
 extern __imp_MultiByteToWideChar
 extern __imp_WideCharToMultiByte
 extern __imp_GetLastError
+extern __imp_malloc
+extern __imp_free
 extern __imp_memset
 extern snprintf
 extern sb_append
@@ -209,6 +211,17 @@ mov rcx, [rsp+248]
 mov r13, [rcx+r12*8]
 test r13, r13
 jz .hdr_n
+mov qword [rsp+32], 0
+mov dword [rsp+40], 0
+mov ecx, 65001
+xor edx, edx
+mov r8, r13
+mov r9d, -1
+call [rel __imp_MultiByteToWideChar]
+test eax, eax
+jle .hdr_n
+cmp eax, 1020
+ja .hdr_dyn
 lea rax, [rsp+9496]
 mov [rsp+32], rax
 mov dword [rsp+40], 1020
@@ -224,6 +237,31 @@ lea rdx, [rsp+9496]
 mov r8d, -1
 mov r9d, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE
 call [rel __imp_WinHttpAddRequestHeaders]
+jmp .hdr_n
+.hdr_dyn:
+mov r14d, eax
+lea rcx, [rax*2+8]
+call [rel __imp_malloc]
+test rax, rax
+jz .hdr_n
+mov r15, rax
+mov [rsp+32], r15
+mov [rsp+40], r14d
+mov ecx, 65001
+xor edx, edx
+mov r8, r13
+mov r9d, -1
+call [rel __imp_MultiByteToWideChar]
+test eax, eax
+jle .hdr_dyn_free
+mov rcx, [rsp+224]
+mov rdx, r15
+mov r8d, -1
+mov r9d, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE
+call [rel __imp_WinHttpAddRequestHeaders]
+.hdr_dyn_free:
+mov rcx, r15
+call [rel __imp_free]
 .hdr_n:
 inc r12
 jmp .hdr_l
@@ -350,7 +388,7 @@ mov rcx, [rsp+72]
 lea rdx, [rsp+80]
 call [rel __imp_WinHttpQueryDataAvailable]
 test eax, eax
-jz .close_ok
+jz .read_fail
 mov eax, [rsp+80]
 test eax, eax
 jz .close_ok
@@ -364,14 +402,35 @@ mov r8d, eax
 lea r9, [rsp+84]
 call [rel __imp_WinHttpReadData]
 test eax, eax
-jz .close_ok
+jz .read_fail
 mov edx, [rsp+84]
 test edx, edx
 jz .close_ok
 mov rdi, rbx
 lea rsi, [rsp+88]
 call sb_append
+test eax, eax
+jz .oom_fail
 jmp .read_l
+.read_fail:
+call [rel __imp_GetLastError]
+mov r12d, eax
+mov rcx, [rsp+72]
+call [rel __imp_WinHttpCloseHandle]
+mov rcx, [rsp+64]
+call [rel __imp_WinHttpCloseHandle]
+mov eax, 28
+cmp r12d, 12002
+je .done
+mov eax, 56
+jmp .done
+.oom_fail:
+mov rcx, [rsp+72]
+call [rel __imp_WinHttpCloseHandle]
+mov rcx, [rsp+64]
+call [rel __imp_WinHttpCloseHandle]
+mov eax, 23
+jmp .done
 .close_ok:
 mov rcx, [rsp+72]
 call [rel __imp_WinHttpCloseHandle]
@@ -436,11 +495,18 @@ mov esi, 512
 lea rdx, [rel s_fmt_http_hdr]
 mov ecx, r8d
 call snprintf
+cmp eax, 0
+jle .q_ct_hdr
+cmp eax, 512
+jl .hdr_len1_ok
+mov eax, 511
+.hdr_len1_ok:
 lea rdi, [rsp+600]
 mov rsi, 1
 mov rdx, rax
 mov rcx, [rsp+17616]
 call r12
+.q_ct_hdr:
 ; query WINHTTP_QUERY_CONTENT_TYPE
 mov dword [rsp+1112], 510
 mov rcx, [rsp+72]
@@ -470,6 +536,12 @@ mov esi, 512
 lea rdx, [rel s_fmt_ct_hdr]
 lea rcx, [rsp+600]
 call snprintf
+cmp eax, 0
+jle .stream_body
+cmp eax, 512
+jl .hdr_len2_ok
+mov eax, 511
+.hdr_len2_ok:
 lea rdi, [rsp+1144]
 mov rsi, 1
 mov rdx, rax
@@ -482,7 +554,7 @@ mov rcx, [rsp+72]
 lea rdx, [rsp+80]
 call [rel __imp_WinHttpQueryDataAvailable]
 test eax, eax
-jz .ok_close
+jz .stream_read_fail
 mov eax, [rsp+80]
 test eax, eax
 jz .ok_close
@@ -496,7 +568,7 @@ mov r8d, eax
 lea r9, [rsp+84]
 call [rel __imp_WinHttpReadData]
 test eax, eax
-jz .ok_close
+jz .stream_read_fail
 mov r14d, [rsp+84]
 test r14d, r14d
 jz .ok_close
@@ -508,6 +580,18 @@ call r13
 cmp rax, r14
 jne .cb_abort
 jmp .rd_loop
+.stream_read_fail:
+call [rel __imp_GetLastError]
+mov r12d, eax
+mov rcx, [rsp+72]
+call [rel __imp_WinHttpCloseHandle]
+mov rcx, [rsp+64]
+call [rel __imp_WinHttpCloseHandle]
+mov eax, 28
+cmp r12d, 12002
+je .done
+mov eax, 56
+jmp .done
 .cb_abort:
 mov rcx, [rsp+72]
 call [rel __imp_WinHttpCloseHandle]

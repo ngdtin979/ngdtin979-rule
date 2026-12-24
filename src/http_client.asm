@@ -23,8 +23,10 @@ section .rodata
 s_method_get: db "GET", 0
 s_method_post: db "POST", 0
 s_identity: db "identity", 0
+s_hdr_no_expect: db "Expect:", 0
 section .bss
 align 8
+g_http_inited: resd 1
 g_curl_share: resq 1
 g_share_mutexes: resb (8 * PTHREAD_MUTEX_SIZE)
 section .text
@@ -55,6 +57,8 @@ ret
 ; int http_global_init(void)
 http_global_init:
 push rbx
+cmp dword [rel g_http_inited], 0
+jne .done
 xor ebx, ebx
 .init_mut:
 cmp ebx, 8
@@ -69,6 +73,9 @@ jmp .init_mut
 .do_curl:
 mov edi, CURL_GLOBAL_DEFAULT
 call curl_global_init wrt ..plt
+test eax, eax
+jnz .fail_init
+mov dword [rel g_http_inited], 1
 call curl_share_init wrt ..plt
 mov [rel g_curl_share], rax
 test rax, rax
@@ -103,6 +110,10 @@ call curl_share_setopt wrt ..plt
 mov eax, 1
 pop rbx
 ret
+.fail_init:
+xor eax, eax
+pop rbx
+ret
 ; size_t sb_curl_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata)
 sb_curl_write_cb:
 push rbx
@@ -110,6 +121,8 @@ push r12
 sub rsp, 8
 mov rbx, rsi
 imul rbx, rdx
+test rcx, rcx
+jz .fail
 mov r12, rdi
 mov rdi, rcx
 mov rsi, r12
@@ -127,18 +140,21 @@ pop r12
 pop rbx
 ret
 ; internal helper: configure common curl options + slist
-; curl_setup_common(CURL *eh, url, headers_arr, header_cnt, timeout_sec) -> slist*
+; curl_setup_common(CURL *eh, url, headers_arr, header_cnt, timeout_sec, is_stream) -> slist*
 curl_setup_common:
 push rbx
 push rbp
 push r12
 push r13
 push r14
+push r15
+sub rsp, 8
 mov rbx, rdi
 mov r12, rsi
 mov r13, rdx
 mov r14, rcx
 mov rbp, r8
+mov r15d, r9d
 mov rdi, rbx
 mov esi, CURLOPT_SHARE
 mov rdx, [rel g_curl_share]
@@ -156,7 +172,11 @@ xor eax, eax
 call curl_easy_setopt wrt ..plt
 mov rdi, rbx
 mov esi, CURLOPT_FOLLOWLOCATION
+xor edx, edx
+test r15d, r15d
+jnz .fl_set
 mov edx, 1
+.fl_set:
 xor eax, eax
 call curl_easy_setopt wrt ..plt
 mov rdi, rbx
@@ -190,28 +210,59 @@ mov edx, ebp
 .ct_ok:
 xor eax, eax
 call curl_easy_setopt wrt ..plt
+test r15d, r15d
+jnz .stream_to
 mov rdi, rbx
 mov esi, CURLOPT_TIMEOUT
 mov rdx, rbp
 xor eax, eax
 call curl_easy_setopt wrt ..plt
+jmp .to_done
+.stream_to:
+mov rdi, rbx
+mov esi, CURLOPT_TIMEOUT
+xor edx, edx
 xor eax, eax
+call curl_easy_setopt wrt ..plt
+test rbp, rbp
+jle .to_done
+mov rdi, rbx
+mov esi, CURLOPT_LOW_SPEED_LIMIT
+mov edx, 1
+xor eax, eax
+call curl_easy_setopt wrt ..plt
+mov rdi, rbx
+mov esi, CURLOPT_LOW_SPEED_TIME
+mov rdx, rbp
+xor eax, eax
+call curl_easy_setopt wrt ..plt
+.to_done:
+xor r15d, r15d
 xor r12d, r12d
 test r13, r13
-jz .slist_done
+jz .slist_exp
 .hdr_loop:
 cmp r12, r14
-jae .slist_done
+jae .slist_exp
 mov rsi, [r13+r12*8]
 test rsi, rsi
 jz .hdr_next
-mov rdi, rax
+mov rdi, r15
 call curl_slist_append wrt ..plt
+test rax, rax
+jz .slist_oom
+mov r15, rax
 .hdr_next:
 inc r12
 jmp .hdr_loop
-.slist_done:
-mov r12, rax
+.slist_exp:
+mov rdi, r15
+lea rsi, [rel s_hdr_no_expect]
+call curl_slist_append wrt ..plt
+test rax, rax
+jz .slist_oom
+mov r15, rax
+mov r12, r15
 test r12, r12
 jz .ret
 mov rdi, rbx
@@ -221,6 +272,23 @@ xor eax, eax
 call curl_easy_setopt wrt ..plt
 .ret:
 mov rax, r12
+add rsp, 8
+pop r15
+pop r14
+pop r13
+pop r12
+pop rbp
+pop rbx
+ret
+.slist_oom:
+test r15, r15
+jz .ret_null_slist
+mov rdi, r15
+call curl_slist_free_all wrt ..plt
+.ret_null_slist:
+xor eax, eax
+add rsp, 8
+pop r15
 pop r14
 pop r13
 pop r12
@@ -253,8 +321,11 @@ mov rsi, r12
 mov rdx, r13
 mov rcx, r14
 mov r8, [rsp+96]
+xor r9d, r9d
 call curl_setup_common
 mov r15, rax
+test r15, r15
+jz .free_eh_oom
 mov rdi, [rsp]
 test rdi, rdi
 jz .set_cb
@@ -340,6 +411,9 @@ mov rdi, rbx
 call curl_easy_cleanup wrt ..plt
 mov eax, ebp
 jmp .done
+.free_eh_oom:
+mov rdi, rbx
+call curl_easy_cleanup wrt ..plt
 .fail_no_curl:
 mov eax, -1
 .done:
@@ -377,8 +451,11 @@ mov rsi, [rsp]
 mov rdx, r12
 mov rcx, r13
 mov r8, r14
+mov r9d, 1
 call curl_setup_common
 mov r15, rax
+test r15, r15
+jz .free_eh_oom_s
 mov rdi, rbx
 mov esi, CURLOPT_POST
 mov edx, 1
@@ -457,6 +534,9 @@ mov rdi, rbx
 call curl_easy_cleanup wrt ..plt
 mov eax, ebp
 jmp .done
+.free_eh_oom_s:
+mov rdi, rbx
+call curl_easy_cleanup wrt ..plt
 .fail:
 mov eax, -1
 .done:

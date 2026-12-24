@@ -28,6 +28,7 @@ extern cstr_lower_inplace
 extern glob_match_case
 extern parse_i64_clamped
 extern get_realtime_sec
+extern file_stat
 extern is_regular_file
 extern read_file_all
 extern write_text_atomic
@@ -98,6 +99,21 @@ s_min_lo: db "minimal", 0
 s_MAX: db "MAX", 0
 s_XHIGH: db "XHIGH", 0
 s_HIGH: db "HIGH", 0
+s_k_ctx_win: db "context_window", 0
+s_k_in_tok_lim_sc: db "input_token_limit", 0
+s_k_max_in_tok: db "max_input_tokens", 0
+s_k_max_model_len: db "max_model_len", 0
+s_k_max_out_tok_sc: db "max_output_tokens", 0
+s_k_out_tok_lim_sc: db "output_token_limit", 0
+s_k_max_tokens: db "max_tokens", 0
+s_k_inc_raw: db "include_raw", 0
+s_k_exc_raw: db "exclude_raw", 0
+s_nc_emb: db "embedding", 0
+s_nc_rerank: db "rerank", 0
+s_nc_whisper: db "whisper", 0
+s_nc_tts: db "tts-", 0
+s_nc_mod: db "moderation", 0
+s_nc_dalle: db "dall-e", 0
 s_MEDIUM: db "MEDIUM", 0
 s_LOW: db "LOW", 0
 s_MINIMAL: db "MINIMAL", 0
@@ -537,8 +553,8 @@ lea rsi, [rel s_k_ctx]
 xor edx, edx
 call json_obj_get_int
 mov rbx, [rsp+528]
-cmp rax, MAX_CONTEXT_MIN
-jl .use_cap_ctx
+test rax, rax
+jle .use_cap_ctx
 mov r13, rax
 cmp r13, rbx
 jle .ctx_ok
@@ -648,10 +664,11 @@ mov rsi, rbp
 lea rdx, [rel s_k_suppVid]
 xor ecx, ecx
 call json_obj_set_bool
+mov ecx, r15d
+and ecx, 1
 mov rdi, [rsp+512]
 mov rsi, rbp
 lea rdx, [rel s_k_suppPdf]
-mov ecx, 1
 call json_obj_set_bool
 mov rdi, [rsp+512]
 mov rsi, rbp
@@ -939,8 +956,18 @@ cmp byte [r13], 0
 jne .build_merged
 mov r13, [rsp+72]
 .build_merged:
+mov rax, [rsp+48]
+test rax, rax
+jz .new_merged
+mov rdi, [rsp]
+mov rsi, rax
+call json_deep_clone
+test rax, rax
+jnz .got_merged
+.new_merged:
 mov rdi, [rsp]
 call json_new_obj
+.got_merged:
 mov rbx, rax
 mov rdi, [rsp]
 mov rsi, rbx
@@ -1281,22 +1308,22 @@ push r12
 push r13
 push r14
 push r15
-sub rsp, 1208
-; [0..23]=rep_sb, [24..47]=type_sb, [48..127]=tm+utc, [128..159]=ctx_buf, [160..1183]=line_buf, [1184]=now_ts
+sub rsp, 1240
+; [0..23]=rep_sb, [24..47]=type_sb, [48..111]=tm(64B), [112..159]=utc(48B), [160..191]=ctx_buf, [192..1215]=line_buf, [1216]=now_ts
 mov rbx, rdi
 mov r12, rsi
-mov [rsp+1184], rdx
+mov [rsp+1216], rdx
 lea rdi, [rsp]
 mov esi, 2048
 call sb_init
 lea rdi, [rsp+24]
 mov esi, 128
 call sb_init
-lea rdi, [rsp+1184]
+lea rdi, [rsp+1216]
 lea rsi, [rsp+48]
 call gmtime_r wrt ..plt
-lea rdi, [rsp+96]
-mov esi, 32
+lea rdi, [rsp+112]
+mov esi, 48
 lea rdx, [rel s_fmt_utc]
 lea rcx, [rsp+48]
 call strftime wrt ..plt
@@ -1305,14 +1332,14 @@ lea rsi, [rel s_k_provId]
 lea rdx, [rel s_openai]
 call json_obj_get_str
 mov r13, rax
-lea rdi, [rsp+160]
+lea rdi, [rsp+192]
 mov esi, 1024
 lea rdx, [rel s_fmt_rep_h1]
 mov rcx, r13
 xor eax, eax
 call snprintf wrt ..plt
 mov rdi, rsp
-lea rsi, [rsp+160]
+lea rsi, [rsp+192]
 call sb_append_cstr
 mov rdi, r12
 lea rsi, [rel s_k_upBase]
@@ -1328,16 +1355,16 @@ test r15, r15
 jz .cnt_done
 mov rcx, [r15+JVAL_COUNT]
 .cnt_done:
-lea rdi, [rsp+160]
+lea rdi, [rsp+192]
 mov esi, 1024
 lea rdx, [rel s_fmt_rep_meta]
 mov r8, r14
 mov r9, rcx
-lea rcx, [rsp+96]
+lea rcx, [rsp+112]
 xor eax, eax
 call snprintf wrt ..plt
 mov rdi, rsp
-lea rsi, [rsp+160]
+lea rsi, [rsp+192]
 call sb_append_cstr
 mov rdi, rsp
 lea rsi, [rel s_rep_cols]
@@ -1361,7 +1388,7 @@ xor edx, edx
 call json_obj_get_int
 test rax, rax
 jle .r_cdef
-lea rdi, [rsp+128]
+lea rdi, [rsp+160]
 mov esi, 32
 lea rdx, [rel fmt_ld_m]
 mov rcx, rax
@@ -1369,7 +1396,7 @@ xor eax, eax
 call snprintf wrt ..plt
 jmp .r_fmt
 .r_cdef:
-lea rdi, [rsp+128]
+lea rdi, [rsp+160]
 mov esi, 32
 lea rdx, [rel s_def_str]
 xor eax, eax
@@ -1391,7 +1418,7 @@ mov rdi, r14
 lea rsi, [rel s_k_id]
 lea rdx, [rel s_empty]
 call json_obj_get_str
-lea rcx, [rsp+128]
+lea rcx, [rsp+160]
 push 0
 push rcx
 push r15
@@ -1399,14 +1426,14 @@ push r12
 mov r9, [rsp+24+SB_DATA+32]
 mov r8, rax
 mov rcx, r13
-lea rdi, [rsp+160+32]
+lea rdi, [rsp+192+32]
 mov esi, 1024
 lea rdx, [rel s_fmt_rep_row]
 xor eax, eax
 call snprintf wrt ..plt
 add rsp, 32
 mov rdi, rsp
-lea rsi, [rsp+160]
+lea rsi, [rsp+192]
 call sb_append_cstr
 inc r13
 mov rbp, [rbp+JELEM_NEXT]
@@ -1421,7 +1448,7 @@ lea rdi, [rsp+24]
 call sb_free
 lea rdi, [rsp]
 call sb_free
-add rsp, 1208
+add rsp, 1240
 pop r15
 pop r14
 pop r13
@@ -1486,6 +1513,37 @@ add r15, 7
 .chk_raw_id:
 cmp byte [r15], 0
 je .raw_free_next
+; skip non-chat models
+mov rdi, r15
+lea rsi, [rel s_nc_emb]
+call cstr_contains_ci
+test eax, eax
+jnz .raw_free_next
+mov rdi, r15
+lea rsi, [rel s_nc_rerank]
+call cstr_contains_ci
+test eax, eax
+jnz .raw_free_next
+mov rdi, r15
+lea rsi, [rel s_nc_whisper]
+call cstr_contains_ci
+test eax, eax
+jnz .raw_free_next
+mov rdi, r15
+lea rsi, [rel s_nc_tts]
+call cstr_contains_ci
+test eax, eax
+jnz .raw_free_next
+mov rdi, r15
+lea rsi, [rel s_nc_mod]
+call cstr_contains_ci
+test eax, eax
+jnz .raw_free_next
+mov rdi, r15
+lea rsi, [rel s_nc_dalle]
+call cstr_contains_ci
+test eax, eax
+jnz .raw_free_next
 mov rdi, [rsp+16]
 mov rsi, r15
 call json_obj_get
@@ -1563,6 +1621,30 @@ xor edx, edx
 call json_obj_get_int
 test rax, rax
 jg .got_ctx
+mov rdi, r13
+lea rsi, [rel s_k_ctx_win]
+xor edx, edx
+call json_obj_get_int
+test rax, rax
+jg .got_ctx
+mov rdi, r13
+lea rsi, [rel s_k_in_tok_lim_sc]
+xor edx, edx
+call json_obj_get_int
+test rax, rax
+jg .got_ctx
+mov rdi, r13
+lea rsi, [rel s_k_max_in_tok]
+xor edx, edx
+call json_obj_get_int
+test rax, rax
+jg .got_ctx
+mov rdi, r13
+lea rsi, [rel s_k_max_model_len]
+xor edx, edx
+call json_obj_get_int
+test rax, rax
+jg .got_ctx
 mov rdi, [rsp+56]
 test rdi, rdi
 jz .got_ctx
@@ -1586,6 +1668,24 @@ test rax, rax
 jg .got_mo
 mov rdi, r13
 lea rsi, [rel s_k_out_tok_lim]
+xor edx, edx
+call json_obj_get_int
+test rax, rax
+jg .got_mo
+mov rdi, r13
+lea rsi, [rel s_k_max_out_tok_sc]
+xor edx, edx
+call json_obj_get_int
+test rax, rax
+jg .got_mo
+mov rdi, r13
+lea rsi, [rel s_k_out_tok_lim_sc]
+xor edx, edx
+call json_obj_get_int
+test rax, rax
+jg .got_mo
+mov rdi, r13
+lea rsi, [rel s_k_max_tokens]
 xor edx, edx
 call json_obj_get_int
 test rax, rax
@@ -2171,9 +2271,28 @@ call cstr_eq
 test eax, eax
 jz .fetch_live
 mov rdi, r12
+lea rsi, [rel s_k_inc_raw]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov rdi, rax
+mov rsi, [rsp+104+RENV_INC_MODS]
+call cstr_eq
+test eax, eax
+jz .fetch_live
+mov rdi, r12
+lea rsi, [rel s_k_exc_raw]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+mov rdi, rax
+mov rsi, [rsp+104+RENV_EXC_MODS]
+call cstr_eq
+test eax, eax
+jz .fetch_live
+mov rdi, r12
 lea rsi, [rel s_k_genAt]
 xor edx, edx
 call json_obj_get_int
+mov r14, rax
 mov rcx, [rsp+4752]
 sub rcx, rax
 cmp rcx, [rsp+4824]
@@ -2185,8 +2304,48 @@ test rax, rax
 jz .fetch_live
 cmp qword [rax+JVAL_TYPE], J_ARR
 jne .fetch_live
-; cache hit! handle print_table / write_report
+; cache hit! ensure provider settings.json is fresh vs base settings.json mtime
 mov r13, rax
+mov rdi, [rsp+32+PPATH_SETTINGS]
+call is_regular_file
+test eax, eax
+jz .rebuild_cached_set
+lea rdi, [rsp+656]
+lea rsi, [rsp+4896]
+call file_stat
+test eax, eax
+jnz .cache_print
+mov rax, [rsp+4896+STAT_OFF_MTIME]
+cmp rax, r14
+jle .cache_print
+.rebuild_cached_set:
+push qword [rsp+4784]
+push qword [rsp+4768+8]
+mov rdi, rsp
+add rdi, 16
+mov rsi, r13
+lea rdx, [rsp+656+16]
+mov rcx, [rsp+32+PPATH_SETTINGS+16]
+mov r8, [rsp+4760+16]
+mov r9, [rsp+104+RENV_DEF_MOD+16]
+call build_settings_payload
+add rsp, 16
+mov r13, rax
+lea rdi, [rsp+328]
+call sb_reset
+mov rdi, r13
+lea rsi, [rsp+328]
+mov edx, 2
+call json_write
+lea rdi, [rsp+328]
+mov esi, 10
+call sb_append_char
+mov rdi, [rsp+32+PPATH_SETTINGS]
+mov rsi, [rsp+328+SB_DATA]
+mov rdx, [rsp+328+SB_LEN]
+mov ecx, 0x1A4
+call write_text_atomic
+.cache_print:
 cmp dword [rsp+4832], 0
 je .cache_rep
 lea rdi, [rsp+328]
@@ -2256,7 +2415,7 @@ jne .ah_ok
 lea r9, [rel s_auth_hdr_m]
 .ah_ok:
 lea rdi, [rsp+4896]
-mov esi, 512
+mov esi, 4096
 lea rdx, [rel s_fmt_auth_hdr]
 mov rcx, r9
 lea r8, [r12+PM_AUTH_PFX]
@@ -2360,6 +2519,11 @@ mov ebx, 1
 jmp .cleanup_exit
 .got_v1:
 mov r12, rax
+cmp qword [r12+JVAL_TYPE], J_ARR
+jne .v1_obj
+mov rbx, r12
+jmp .norm_models
+.v1_obj:
 mov rdi, r12
 lea rsi, [rel s_k_data]
 call json_obj_get
@@ -2493,6 +2657,16 @@ mov rsi, r14
 lea rdx, [rel s_k_excMods]
 mov rcx, [rsp+4816]
 call json_obj_set
+mov rdi, rsp
+mov rsi, r14
+lea rdx, [rel s_k_inc_raw]
+mov rcx, [rsp+104+RENV_INC_MODS]
+call json_obj_set_str
+mov rdi, rsp
+mov rsi, r14
+lea rdx, [rel s_k_exc_raw]
+mov rcx, [rsp+104+RENV_EXC_MODS]
+call json_obj_set_str
 mov rdi, rsp
 mov rsi, r14
 lea rdx, [rel s_k_totV1]

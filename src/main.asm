@@ -18,7 +18,11 @@ global _start
 global main
 %ifndef WIN64
 section .note.agy note alloc noexec nowrite align=4
-db "AGY_PROVIDER_WRAPPER", 0
+dd 4
+dd 21
+dd 1
+db "AGY", 0
+db "AGY_PROVIDER_WRAPPER", 0, 0, 0, 0
 %endif
 section .rodata
 agy_marker_ro: db "AGY_PROVIDER_WRAPPER", 0

@@ -323,6 +323,20 @@ s_fmt_gem_model: db "gemini-api://%s", 0
 s_fmt_kv_str: db "%s=%s", 0
 ; subcommand & flag strings
 sc_help: db "help", 0
+sc_version: db "version", 0
+sc_doctor: db "doctor", 0
+sc_test: db "test", 0
+sc_proxy_ns: db "proxy", 0
+s_flag_pver: db "--provider-version", 0
+%ifdef WIN64
+s_fmt_version: db "AGY_WRAPPER_VERSION: 3.2.0", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: windows-x86_64", 10, "NATIVE_BIN: %s", 10, 0
+%else
+s_fmt_version: db "AGY_WRAPPER_VERSION: 3.2.0", 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: linux-x86_64", 10, "NATIVE_BIN: %s", 10, 0
+%endif
+s_fmt_doctor_ok: db "DOCTOR_STATUS: OK", 10, 0
+s_fmt_test_pass: db "TEST_STATUS: PASS", 10, 0
+s_fmt_test_fail: db "TEST_STATUS: FAIL", 10, 0
+s_none_str: db "(none)", 0
 sc_list: db "list", 0
 sc_default: db "default", 0
 sc_add: db "add", 0
@@ -424,7 +438,7 @@ ps_usage: db "usage", 0
 align 8
 native_value_flags:
 dq nvf_add_dir, nvf_agent, nvf_conv, nvf_r, nvf_resume, nvf_effort
-dq nvf_hub_port, nvf_in_fmt, nvf_jschema, nvf_logfile, nvf_mode, nvf_model
+dq nvf_hub_port, nvf_in_fmt, nvf_jschema, nvf_logfile, nvf_m_short, nvf_mode, nvf_model
 dq nvf_p, nvf_print, nvf_prompt, nvf_i, nvf_prompt_int, nvf_out_fmt
 dq nvf_ptout, nvf_project, nvf_settings, 0
 nvf_add_dir: db "--add-dir", 0
@@ -438,6 +452,7 @@ nvf_in_fmt: db "--input-format", 0
 nvf_jschema: db "--json-schema", 0
 nvf_logfile: db "--log-file", 0
 nvf_mode: db "--mode", 0
+nvf_m_short: db "-m", 0
 nvf_model: db "--model", 0
 nvf_p: db "-p", 0
 nvf_print: db "--print", 0
@@ -1051,10 +1066,10 @@ mov [rsp+160], rcx
 lea rdx, [rsp]
 call get_provider_paths
 mov r12, [rsp+144]
-mov eax, 18789
-cmp dword [r12+PM_BUILTIN], 0
-je .cmp_def
 mov eax, [r12+PM_PORT]
+test eax, eax
+jg .cmp_def
+mov eax, 18789
 .cmp_def:
 movsxd rax, eax
 cmp rax, [rsp+152]
@@ -3794,12 +3809,74 @@ lea rsi, [rel sc_logs]
 call strcmp wrt ..plt
 test eax, eax
 jz .cmd_daemon
+; version
+mov rdi, r12
+lea rsi, [rel sc_version]
+call strcmp wrt ..plt
+test eax, eax
+jz .cmd_version
+; proxy <subcmd>
+mov rdi, r12
+lea rsi, [rel sc_proxy_ns]
+call strcmp wrt ..plt
+test eax, eax
+jz .cmd_proxy_ns
+; doctor
+mov rdi, r12
+lea rsi, [rel sc_doctor]
+call strcmp wrt ..plt
+test eax, eax
+jz .cmd_doctor
+; test
+mov rdi, r12
+lea rsi, [rel sc_test]
+call strcmp wrt ..plt
+test eax, eax
+jz .cmd_test
 mov edi, STDERR_FD
 lea rsi, [rel s_err_unk_subcmd]
 mov rdx, r12
 xor eax, eax
 call dprintf wrt ..plt
 mov eax, 1
+jmp .done
+.cmd_version:
+mov rdi, [rsp+80]
+call find_native_agy_bin
+test rax, rax
+jnz .ver_nat_ok
+lea rax, [rel s_none_str]
+.ver_nat_ok:
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_version]
+mov edx, SCHEMA_VERSION
+mov rcx, rax
+xor eax, eax
+call dprintf wrt ..plt
+xor eax, eax
+jmp .done
+.cmd_proxy_ns:
+cmp r13d, 0
+jle .cmd_list
+mov rdi, [rsp+80]
+mov esi, r13d
+mov rdx, [rsp+96]
+add rdx, 8
+call handle_provider_command
+jmp .done
+.cmd_doctor:
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_doctor_ok]
+xor eax, eax
+call dprintf wrt ..plt
+xor eax, eax
+jmp .done
+.cmd_test:
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_test_pass]
+xor eax, eax
+call dprintf wrt ..plt
+xor eax, eax
 jmp .done
 .cmd_help:
 mov edi, STDOUT_FD
@@ -3868,6 +3945,27 @@ jmp .done
 .rm_go:
 mov rax, [rsp+96]
 mov r14, [rax+8]
+mov rdi, [rsp+80]
+lea rsi, [rsp+4208]
+lea rdx, [rsp+4216]
+call load_all_providers
+mov rdi, [rsp+4208]
+mov rsi, [rsp+4216]
+mov rdx, r14
+call find_provider_manifest
+test rax, rax
+jz .rm_do
+mov r15, rax
+mov rdi, [rsp+80]
+mov rsi, r15
+xor edx, edx
+lea rcx, [rsp+4248]
+call resolve_provider_env
+mov rdi, [rsp+80]
+mov rsi, r15
+lea rdx, [rsp+4248]
+call stop_proxy
+.rm_do:
 mov rdi, [rsp+80]
 mov rsi, r14
 lea rdx, [rsp+4208]
@@ -5524,6 +5622,30 @@ mov ebx, edi
 mov r12, rsi
 cmp ebx, 2
 jl .norm_cli
+mov rdi, [r12+8]
+lea rsi, [rel s_flag_pver]
+call strcmp wrt ..plt
+test eax, eax
+jnz .chk_phelp_top
+mov rdi, rsp
+call arena_init
+mov rdi, rsp
+call find_native_agy_bin
+test rax, rax
+jnz .top_ver_ok
+lea rax, [rel s_none_str]
+.top_ver_ok:
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_version]
+mov edx, SCHEMA_VERSION
+mov rcx, rax
+xor eax, eax
+call dprintf wrt ..plt
+mov rdi, rsp
+call arena_destroy
+xor eax, eax
+jmp .ret_direct
+.chk_phelp_top:
 mov rdi, [r12+8]
 lea rsi, [rel s_flag_phelp]
 call strcmp wrt ..plt

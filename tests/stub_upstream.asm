@@ -19,6 +19,7 @@ extern dprintf
 extern open
 extern write
 extern close
+extern closesocket_fd
 extern socket
 extern setsockopt
 extern bind
@@ -72,14 +73,15 @@ db "{", 34, "ok", 34, ":true}", 0
 s_resp_404:
 db "HTTP/1.1 404 Not Found", 13, 10
 db "Content-Type: application/json", 13, 10
-db "Content-Length: 19", 13, 10
+db "Content-Length: 21", 13, 10
 db "Connection: close", 13, 10, 13, 10
 db "{", 34, "error", 34, ":", 34, "not found", 34, "}", 0
 s_body_models:
 db "{", 34, "data", 34, ":[",
 db "{", 34, "id", 34, ":", 34, "opc/deepseek-v4.1-flash", 34, ",", 34, "context_length", 34, ":1000000,", 34, "max_output_tokens", 34, ":131072},",
 db "{", 34, "id", 34, ":", 34, "opc/claude-sonnet-4.6", 34, ",", 34, "context_length", 34, ":200000},",
-db "{", 34, "id", 34, ":", 34, "opc/primary-503", 34, ",", 34, "context_length", 34, ":128000}",
+db "{", 34, "id", 34, ":", 34, "opc/primary-503", 34, ",", 34, "context_length", 34, ":128000},",
+db "{", 34, "id", 34, ":", 34, "text-embedding-3-small", 34, ",", 34, "context_length", 34, ":8192}",
 db "]}", 0
 s_body_400_sopts:
 db "{", 34, "error", 34, ":{", 34, "message", 34, ":", 34, "Unknown parameter: stream_options", 34, "}}", 0
@@ -477,7 +479,7 @@ jmp .cleanup
 .send_404:
 mov edi, [rsp+592]
 lea rsi, [rel s_resp_404]
-mov rdx, 114
+mov rdx, 118
 call send_exact
 .cleanup:
 lea rdi, [rsp+24]
@@ -485,7 +487,7 @@ call arena_destroy
 mov rdi, rsp
 call sb_free
 mov edi, [rsp+592]
-call close wrt ..plt
+call closesocket_fd
 add rsp, 616
 pop r15
 pop r14
@@ -664,7 +666,7 @@ xor eax, eax
 jmp .done
 .err_c:
 mov edi, [rsp+40]
-call close wrt ..plt
+call closesocket_fd
 .err:
 mov eax, 1
 .done:
