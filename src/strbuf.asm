@@ -1546,7 +1546,7 @@ push rbx
 push r12
 push r13
 push r14
-ALLOC_STACK 4112
+ALLOC_STACK 4120
 mov r12, rdi
 mov r14d, esi
 cmp r14d, 64
@@ -1602,7 +1602,7 @@ jmp .done
 .done0:
 xor eax, eax
 .done:
-add rsp, 4112
+add rsp, 4120
 pop r14
 pop r13
 pop r12
