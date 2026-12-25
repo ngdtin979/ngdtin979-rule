@@ -30,5 +30,5 @@
 - `stop_proxy` phải kiểm tra thêm `proxy-<port>.pid` (đời cũ) và fallback đọc `"pid"` từ `/health` (đối chiếu `provider` trước khi gửi tín hiệu, `terminate_pid` chờ ngắn sau `SIGKILL`) để hot-reload không bỏ sót proxy cũ.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
-- **v3.6.0+ (`/commander`)**: Bổ sung `skills/commander/SKILL.md` điều phối chéo phiên qua `ConversationService` (`ListConversations`, `GetConversation`, `CreateConversation`, `UpdateConversation`), `transcript.jsonl`, và `agy --provider <id> --resume <id> -p` (chỉ gửi khi `runState == "RUN_STATE_IDLE"`, giữ đúng provider của phiên).
+- **v3.6.0+ (`/commander`)**: Bổ sung `skills/commander/SKILL.md` điều phối chéo phiên qua `ConversationService`, `transcript.jsonl`, và `agy --provider <id> --resume <id> -p` kèm 4 cổng an toàn: `Context-Bloat Gate` (`>1.5MB`/`>400 steps` -> mở phiên mới), `Early-Drift Audit` (2-3 phút), giới hạn concurrency trên proxy miễn phí, và `Visual-Proof Gate` (ảnh Chrome desktop/mobile cho tác vụ Web/UI).
 - Kiểm chứng: `make clean && make strip && make win64-obj` sạch, `agy provider restart tokenrouter` diệt sạch proxy cũ (`proxy-18790.pid` và `/health` `"pid"`), `agy provider doctor tokenrouter` đạt `DOCTOR_STATUS: OK`.

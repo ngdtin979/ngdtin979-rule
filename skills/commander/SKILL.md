@@ -26,6 +26,10 @@ Use this skill when the user wants you to act as their operator/orchestrator acr
    - Never print `$ANTIGRAVITY_CSRF_TOKEN` or API keys in stdout, files, or replies.
    - Never pass `--dangerously-skip-permissions` (hard-blocked by `PreToolUse`; `settings.json` already enforces `toolPermission: always-proceed`).
 5. **Non-Destructive by Default:** Never call `DeleteConversation` on user sessions unless explicitly instructed (prefer `UpdateConversation` with `"archived": true`).
+6. **Context-Bloat & Fresh-Session Gate:** Before resuming a session, check `transcript.jsonl` byte size and step count. If `> 1.5 MB` or `> 400` steps or repeated `429`/`502`/`524` errors exist, do NOT push major new tasks (such as UI redesigns) into the bloated session; persist clean state to `./MEMORY.md`, leave/archive the old session, and start a fresh single-goal session.
+7. **Early-Drift Audit (2-3 min post-dispatch):** Inspect the dispatched session's actual subagent briefs and modified files on disk shortly after dispatch. If it drifts back to old tasks or hits 2 consecutive gateway errors, stop it immediately rather than waiting.
+8. **Gateway Concurrency Discipline:** On rate-limited or free proxies (`tokenrouter`), limit concurrency to 1-2 short, focused tasks rather than long-lived multi-worker swarms.
+9. **Mandatory Visual-Proof Gate for Web/UI:** Never accept HTTP 200 alone as proof of UI completion; require headless Chrome desktop (`1440px`) + mobile (`390px`) screenshots inspected via `read_file` plus DOM geometry checks (1-line header, zero horizontal overflow, zero broken/blank images, zero empty grid voids).
 
 ## 3. Verified Workflow & Commands
 
