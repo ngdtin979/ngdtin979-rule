@@ -2546,7 +2546,6 @@ mov qword [rsp+88], HOOK_THRESHOLD_DEFAULT
 mov dword [rsp+152], 0
 cmp byte [r12], 0
 je .after_tr_stat
-lea rdi, [rsp+168]
 mov rdi, r12
 lea rsi, [rsp+168]
 call file_stat
@@ -2985,19 +2984,30 @@ jl .emit_empty
 .bloat_save:
 cmp byte [rsp+4664], 0
 je .bloat_fmt
+mov rdi, r14
+mov rsi, [rsp+120]
+call json_obj_get
+test rax, rax
+jz .bloat_new_obj
+cmp qword [rax+JVAL_TYPE], J_OBJ
+jne .bloat_new_obj
+mov rbx, rax
+jmp .bloat_set_int
+.bloat_new_obj:
 lea rdi, [rsp+24]
 call json_new_obj
 mov rbx, rax
-lea rdi, [rsp+24]
-mov rsi, rbx
-lea rdx, [rel s_k_last_bloat]
-mov rcx, [rsp+112]
-call json_obj_set_int
 lea rdi, [rsp+24]
 mov rsi, r14
 mov rdx, [rsp+120]
 mov rcx, rbx
 call json_obj_set
+.bloat_set_int:
+lea rdi, [rsp+24]
+mov rsi, rbx
+lea rdx, [rel s_k_last_bloat]
+mov rcx, [rsp+112]
+call json_obj_set_int
 lea rdi, [rsp+56]
 call sb_reset
 mov rdi, r14

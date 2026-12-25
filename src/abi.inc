@@ -96,7 +96,7 @@
 %define PROXY_POOL_LIMIT 64
 %define MAX_400_STRIP_DEPTH 8
 %define SCHEMA_VERSION 12
-%define AGY_VERSION_STR "3.7.0"
+%define AGY_VERSION_STR "3.7.1"
 %define SB_DATA 0
 %define SB_LEN 8
 %define SB_CAP 16

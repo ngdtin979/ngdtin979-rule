@@ -30,5 +30,5 @@
 - `stop_proxy` phải kiểm tra thêm `proxy-<port>.pid` (đời cũ) và fallback đọc `"pid"` từ `/health` (đối chiếu `provider` trước khi gửi tín hiệu, `terminate_pid` chờ ngắn sau `SIGKILL`) để hot-reload không bỏ sót proxy cũ.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
-- **v3.7.0**: Nâng cấp proxy retryability (`500/520/522/524/525` + `AGY_RETRY_DEADLINE_SECONDS=35`), thêm `[session-bloat]` guard trong `hook_compact.asm` (`>1.5MB`/`>400 steps`), thêm `agy provider refresh`, tự khôi phục ASM wrapper khi `agy update` ghi đè, và siết cổng `/commander` + `/team` + `team-*`.
-- Kiểm chứng: `make clean && make strip && make win64-obj` sạch, `agy provider restart tokenrouter` diệt sạch proxy cũ (`proxy-18790.pid` và `/health` `"pid"`), `agy provider doctor tokenrouter` đạt `DOCTOR_STATUS: OK`.
+- **v3.7.1**: Sửa lỗi ABI ghi đè thanh ghi volatile `rdx` qua `strcmp` tại `.nat_exec` (`src/cli.asm`) khiến `agy update` làm mất `$HOME` của tiến trình con; bảo toàn trường `last_notified_step`/`last_tokens` khi `.bloat_save` ghi `last_bloat_step` (`src/hook_compact.asm`). Kế thừa đầy đủ `v3.7.0` (`500/520/522/524/525` + `AGY_RETRY_DEADLINE_SECONDS=35`, `[session-bloat]`, `agy provider refresh`, tự khôi phục wrapper khi `agy update`, siết cổng `/commander` + `/team`).
+- Kiểm chứng: `make clean && make strip && make win64-obj` sạch, `agy update` chạy trực tiếp không còn lỗi `$HOME is not defined`, `agy provider refresh` + `agy provider doctor tokenrouter` đạt `DOCTOR_STATUS: OK`.

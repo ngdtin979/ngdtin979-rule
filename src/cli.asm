@@ -3372,7 +3372,7 @@ xor esi, esi
 xor edx, edx
 xor ecx, ecx
 call build_child_env
-mov rdx, rax
+mov [rsp+4480], rax
 mov rdi, [rsp+4464]
 test rdi, rdi
 jz .nat_direct_exec
@@ -3381,7 +3381,7 @@ call strcmp wrt ..plt
 test eax, eax
 jnz .nat_direct_exec
 ; agy update: snapshot own wrapper bytes, run child, restore wrapper if overwritten
-mov r12, rdx
+mov r12, [rsp+4480]
 mov qword [rsp+4528], 0
 mov qword [rsp+4536], 0
 %ifdef WIN64
@@ -3463,11 +3463,13 @@ jmp .done
 %ifdef WIN64
 mov rdi, [rsp+4472]
 mov rsi, r14
+mov rdx, [rsp+4480]
 call win64_exec_child
 jmp .done
 %else
 mov rdi, [rsp+4472]
 mov rsi, r14
+mov rdx, [rsp+4480]
 call execve wrt ..plt
 mov edi, STDERR_FD
 lea rsi, [rel s_err_fork_fail]
