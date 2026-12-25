@@ -30,5 +30,5 @@
 - `stop_proxy` phải kiểm tra thêm `proxy-<port>.pid` (đời cũ) và fallback đọc `"pid"` từ `/health` (đối chiếu `provider` trước khi gửi tín hiệu, `terminate_pid` chờ ngắn sau `SIGKILL`) để hot-reload không bỏ sót proxy cũ.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
-- **v3.6.0+ (`/commander`)**: Bổ sung `skills/commander/SKILL.md` điều phối chéo phiên qua `ConversationService`, `transcript.jsonl`, và `agy --provider <id> --resume <id> -p` kèm 4 cổng an toàn: `Context-Bloat Gate` (`>1.5MB`/`>400 steps` -> mở phiên mới), `Early-Drift Audit` (2-3 phút), giới hạn concurrency trên proxy miễn phí, và `Visual-Proof Gate` (ảnh Chrome desktop/mobile cho tác vụ Web/UI).
+- **v3.7.0**: Nâng cấp proxy retryability (`500/520/522/524/525` + `AGY_RETRY_DEADLINE_SECONDS=35`), thêm `[session-bloat]` guard trong `hook_compact.asm` (`>1.5MB`/`>400 steps`), thêm `agy provider refresh`, tự khôi phục ASM wrapper khi `agy update` ghi đè, và siết cổng `/commander` + `/team` + `team-*`.
 - Kiểm chứng: `make clean && make strip && make win64-obj` sạch, `agy provider restart tokenrouter` diệt sạch proxy cũ (`proxy-18790.pid` và `/health` `"pid"`), `agy provider doctor tokenrouter` đạt `DOCTOR_STATUS: OK`.

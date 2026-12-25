@@ -50,9 +50,11 @@ jobs:
           make clean && make strip && make win64-obj
       - name: Smoke-test Linux ELF64 CLI and hook guards
         run: |
-          ./bin/agy provider version | grep -F "AGY_WRAPPER_VERSION: 3.6.0"
+          ./bin/agy provider version | grep -F "AGY_WRAPPER_VERSION: 3.7.0"
           ./bin/agy provider help | grep -F "Usage: agy"
           ./bin/agy provider list | grep -F "google"
+          printf '{"hookEventName":"PreInvocation","conversationId":"ci-bloat","initialNumSteps":450}' | ./bin/agy __hook-compact | grep -F "[session-bloat]"
+          printf '{"hookEventName":"PreInvocation","conversationId":"ci-ok","initialNumSteps":10}' | ./bin/agy __hook-compact | grep -Fx "{}"
           printf '{"hook_event_name":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"sed -i s/a/b/ f"}}}' | ./bin/agy __hook-compact | grep -F '"deny"'
           printf '{"hook_event_name":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"echo ok"}}}' | ./bin/agy __hook-compact | grep -F '"allow"'
       - name: Upload Linux x86_64 ELF binary artifact
@@ -90,9 +92,11 @@ jobs:
           make clean && make strip-win64
       - name: Smoke-test Windows PE64 CLI and hook guards
         run: |
-          ./bin/agy.exe provider version | tr -d '\r' | grep -F "AGY_WRAPPER_VERSION: 3.6.0"
+          ./bin/agy.exe provider version | tr -d '\r' | grep -F "AGY_WRAPPER_VERSION: 3.7.0"
           ./bin/agy.exe provider help | tr -d '\r' | grep -F "Usage: agy"
           ./bin/agy.exe provider list | tr -d '\r' | grep -F "google"
+          printf '{"hookEventName":"PreInvocation","conversationId":"ci-bloat","initialNumSteps":450}' | ./bin/agy.exe __hook-compact | tr -d '\r' | grep -F "[session-bloat]"
+          printf '{"hookEventName":"PreInvocation","conversationId":"ci-ok","initialNumSteps":10}' | ./bin/agy.exe __hook-compact | tr -d '\r' | grep -Fx "{}"
           printf '{"hook_event_name":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"sed -i s/a/b/ f"}}}' | ./bin/agy.exe __hook-compact | tr -d '\r' | grep -F '"deny"'
           printf '{"hook_event_name":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"echo ok"}}}' | ./bin/agy.exe __hook-compact | tr -d '\r' | grep -F '"allow"'
       - name: Upload Windows x86_64 PE64 executable artifact

@@ -14,6 +14,10 @@ Use this skill when the user invokes `/team` or asks for a Teamwork-style multi-
    - When fanning out across many independent files, modules, candidates, or test suites (or running >10 nested stages), prefer `run_workflow` with `parallel()` and `pipeline()` (workflow agents run as independent top-level conversations without the 10-level subagent nesting cap and without an agent count cap unless `with_budget(max_agents=...)` is specified).
    - Use `swarm` (`native_swarm`) when workers need a shared message board to negotiate interfaces (`@name`, `@verifier`), using `workspace:"share"` for concurrent editors on overlapping files.
    - Use `invoke_subagent` (`research`, `team-worker`, `team-critic`, `team-auditor`, or `self`) for targeted background roles.
+   - **Gateway Concurrency Discipline:** On rate-limited or free proxies (`tokenrouter`), cap concurrency at 1-2 short, focused sequential workers rather than long-lived multi-worker swarms.
+3. **Truncation, Syntax & Visual-Proof Gates**:
+   - After large file writes, verify file completeness (EOF) and run real syntax checks (`python3 -m py_compile`, `node --check`, etc.).
+   - For Web/UI tasks, require headless Chrome desktop (`1440px`) + mobile (`390px`) screenshots inspected via `read_file` before reporting PASS.
 
 ## Execution Pipeline
 

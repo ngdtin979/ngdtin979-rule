@@ -56,6 +56,11 @@ s_env_rt_prime: db "AGY_HOOK_RUNTIME_PRIME", 0
 s_env_loop_guard: db "AGY_HOOK_LOOP_GUARD", 0
 s_env_behav_guard: db "AGY_HOOK_BEHAVIOR_GUARD", 0
 s_env_behav_imprint: db "AGY_HOOK_BEHAVIOR_IMPRINT", 0
+s_env_bloat_guard: db "AGY_HOOK_BLOAT_GUARD", 0
+s_env_bloat_bytes: db "AGY_BLOAT_BYTES", 0
+s_env_bloat_steps: db "AGY_BLOAT_STEPS", 0
+s_k_last_bloat: db "last_bloat_step", 0
+s_fmt_bloat: db "[session-bloat] Transcript reached %ld KB (%ld steps). High risk of context inertia and gateway 524 timeouts: persist state to ./MEMORY.md and start a fresh focused session for new major tasks instead of extending this bloated thread.", 0
 s_behav_lock_sess: db "[behavioral-lock] MANDATORY OVERRIDE (~/.gemini/AGENTS.md): Execute concurrent 3-Order Reflection (Pre/In-Flight/Post). Read before editing; prove with real execution + negative controls before claiming PASS. Edit files ONLY via edit_file/write_file (sed -i, perl -i, awk -i inplace are hard-blocked; zero blank lines in code; braced multi-line if/else; C-style casts with * on name; zero emojis/AI watermarks; zero secrets). On 2 failures or identical outputs, trigger 3-Order Epistemic Reset; keep model=", 34, "inherit", 34, " for subagents.", 0
 s_behav_lock_ckpt: db "[behavioral-lock] Post-compaction re-anchor: ~/.gemini/AGENTS.md remains NON-NEGOTIABLE. Maintain concurrent 3-Order Reflection, read/verify reality with negative controls, edit files ONLY via edit_file/write_file (zero blank lines in code, C-style casts with * on name, zero emojis/AI watermarks, zero secrets), and keep model=", 34, "inherit", 34, " for subagents.", 0
 s_k_event: db "hookEventName", 0
@@ -2175,8 +2180,9 @@ push r12
 push r13
 push r14
 push r15
-ALLOC_STACK 9800
-; P=6(48)+F=9800+8=9856 (9856 % 16 == 0)
+ALLOC_STACK 9816
+; P=6(48)+F=9816+8=9872 (9872 % 16 == 0)
+; [9800]=tr_bytes, [9808]=last_bloat_step
 ; [0..23]=stdin_sb, [24..55]=main_arena, [56..79]=out_sb, [80..87]=state_ptr,
 ; [88..95]=threshold, [96..103]=cooldown, [104..111]=ctx_tok, [112..119]=cur_step,
 ; [120..127]=conv_id, [128..135]=all_state, [136..143]=ceiling_tok, [144..151]=cwd_ptr,
@@ -2533,8 +2539,22 @@ lea rsi, [rel s_k_tr]
 lea rdx, [rel s_empty_str]
 call json_obj_get_str
 mov r12, rax
+mov qword [rsp+9800], 0
+mov qword [rsp+104], 0
+mov qword [rsp+136], 0
+mov qword [rsp+88], HOOK_THRESHOLD_DEFAULT
+mov dword [rsp+152], 0
 cmp byte [r12], 0
-je .emit_empty
+je .after_tr_stat
+lea rdi, [rsp+168]
+mov rdi, r12
+lea rsi, [rsp+168]
+call file_stat
+test eax, eax
+jnz .after_tr_stat
+mov rax, [rsp+168+STAT_OFF_SIZE]
+mov [rsp+9800], rax
+.after_tr_stat:
 mov rdi, rbx
 lea rsi, [rel s_k_art]
 lea rdx, [rel s_empty_str]
@@ -2553,6 +2573,8 @@ mov edx, 4
 mov ecx, 200
 call parse_i64_clamped
 mov [rsp+96], rax
+cmp byte [r12], 0
+je .got_conv_init
 mov rdi, r12
 lea rsi, [rsp+312]
 mov edx, 256
@@ -2563,6 +2585,7 @@ lea rdi, [rsp+312]
 lea rsi, [rsp+136]
 call resolve_adaptive_threshold
 mov [rsp+88], rax
+.got_conv_init:
 ; compute state_path if artifact_dir non-empty
 mov byte [rsp+4664], 0
 cmp byte [r13], 0
@@ -2610,6 +2633,7 @@ call json_obj_get
 xor r15d, r15d
 xor r12d, r12d
 xor r13d, r13d
+mov qword [rsp+9808], -1000
 test rax, rax
 jz .got_conv_state
 cmp qword [rax+JVAL_TYPE], J_OBJ
@@ -2630,6 +2654,11 @@ lea rsi, [rel s_k_last_stp]
 xor edx, edx
 call json_obj_get_int
 mov r13, rax
+mov rdi, rbx
+lea rsi, [rel s_k_last_bloat]
+mov rdx, -1000
+call json_obj_get_int
+mov [rsp+9808], rax
 .got_conv_state:
 ; if CHECKPOINT was just seen, re-anchor [behavioral-lock] once (idempotent via last_bucket == -1)
 cmp dword [rsp+152], 0
@@ -2699,22 +2728,22 @@ jmp .save_and_empty
 ; r15=last_tokens, r12=last_bucket, r13=last_step
 mov rax, [rsp+104]
 test rax, rax
-jle .emit_empty
+jle .chk_session_bloat
 cmp rax, [rsp+88]
 jge .above_thresh
 ; below threshold: reset if context_tokens * 10 <= last_tokens * 6
 cmp byte [rsp+4664], 0
-je .emit_empty
+je .chk_session_bloat
 test r15, r15
-jle .emit_empty
+jle .chk_session_bloat
 imul rax, rax, 10
 imul rcx, r15, 6
 cmp rax, rcx
-jg .emit_empty
+jg .chk_session_bloat
 mov rdi, r14
 mov rsi, [rsp+120]
 call json_obj_remove
-jmp .save_and_empty
+jmp .save_and_bloat
 .above_thresh:
 ; compacted_recently = (last_tokens > 0 && context_tokens * 10 <= last_tokens * 6)
 xor ebp, ebp
@@ -2740,7 +2769,7 @@ cmp rax, r13
 jl .do_emit_reminder
 sub rax, r13
 cmp rax, [rsp+96]
-jl .emit_empty
+jl .chk_session_bloat
 .do_emit_reminder:
 ; save state if state_path != ""
 cmp byte [rsp+4664], 0
@@ -2762,6 +2791,11 @@ lea rdi, [rsp+24]
 mov rsi, r15
 lea rdx, [rel s_k_last_tok]
 mov rcx, [rsp+104]
+call json_obj_set_int
+lea rdi, [rsp+24]
+mov rsi, r15
+lea rdx, [rel s_k_last_bloat]
+mov rcx, [rsp+9808]
 call json_obj_set_int
 lea rdi, [rsp+24]
 mov rsi, r14
@@ -2904,6 +2938,87 @@ call json_write
 mov rdi, [rsp+56+SB_DATA]
 mov rsi, [rsp+56+SB_LEN]
 jmp .write_stdout
+.save_and_bloat:
+lea rdi, [rsp+56]
+call sb_reset
+mov rdi, r14
+lea rsi, [rsp+56]
+xor edx, edx
+call json_write
+lea rdi, [rsp+4664]
+mov rsi, [rsp+56+SB_DATA]
+mov rdx, [rsp+56+SB_LEN]
+xor ecx, ecx
+call write_text_atomic
+.chk_session_bloat:
+lea rdi, [rel s_env_bloat_guard]
+call is_env_disabled
+test eax, eax
+jnz .emit_empty
+lea rdi, [rel s_env_bloat_bytes]
+call getenv wrt ..plt
+mov rdi, rax
+mov esi, HOOK_BLOAT_BYTES_DEFAULT
+mov edx, 262144
+mov ecx, 52428800
+call parse_i64_clamped
+mov rbx, rax
+lea rdi, [rel s_env_bloat_steps]
+call getenv wrt ..plt
+mov rdi, rax
+mov esi, HOOK_BLOAT_STEPS_DEFAULT
+mov edx, 50
+mov ecx, 10000
+call parse_i64_clamped
+mov rbp, rax
+cmp [rsp+9800], rbx
+jge .bloat_hit
+cmp [rsp+112], rbp
+jl .emit_empty
+.bloat_hit:
+mov rax, [rsp+112]
+cmp rax, [rsp+9808]
+jl .bloat_save
+sub rax, [rsp+9808]
+cmp rax, [rsp+96]
+jl .emit_empty
+.bloat_save:
+cmp byte [rsp+4664], 0
+je .bloat_fmt
+lea rdi, [rsp+24]
+call json_new_obj
+mov rbx, rax
+lea rdi, [rsp+24]
+mov rsi, rbx
+lea rdx, [rel s_k_last_bloat]
+mov rcx, [rsp+112]
+call json_obj_set_int
+lea rdi, [rsp+24]
+mov rsi, r14
+mov rdx, [rsp+120]
+mov rcx, rbx
+call json_obj_set
+lea rdi, [rsp+56]
+call sb_reset
+mov rdi, r14
+lea rsi, [rsp+56]
+xor edx, edx
+call json_write
+lea rdi, [rsp+4664]
+mov rsi, [rsp+56+SB_DATA]
+mov rdx, [rsp+56+SB_LEN]
+xor ecx, ecx
+call write_text_atomic
+.bloat_fmt:
+mov rcx, [rsp+9800]
+shr rcx, 10
+lea rdi, [rsp+8760]
+mov esi, 1040
+lea rdx, [rel s_fmt_bloat]
+mov r8, [rsp+112]
+xor eax, eax
+call snprintf wrt ..plt
+jmp .mk_preinv_json
 .save_and_empty:
 lea rdi, [rsp+56]
 call sb_reset
@@ -2931,7 +3046,7 @@ call arena_destroy
 lea rdi, [rsp]
 call sb_free
 xor eax, eax
-add rsp, 9800
+add rsp, 9816
 pop r15
 pop r14
 pop r13

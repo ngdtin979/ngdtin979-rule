@@ -14,6 +14,7 @@ extern read
 extern write
 extern close
 extern unlink
+extern rename
 extern chmod
 extern realpath
 extern opendir
@@ -74,6 +75,7 @@ extern json_new_str
 extern json_arr_append
 extern json_obj_get
 extern json_obj_get_str
+extern json_obj_get_int
 extern json_obj_set
 extern json_obj_set_str
 extern json_obj_set_int
@@ -311,6 +313,13 @@ s_fmt_gem_model: db "gemini-api://%s", 0
 sc_help: db "help", 0
 sc_version: db "version", 0
 sc_doctor: db "doctor", 0
+sc_refresh: db "refresh", 0
+s_fmt_ref_ok: db "REFRESH: %s -> synced (models=%ld, proxy=%s)", 10, 0
+s_fmt_ref_skip: db "REFRESH: %s -> skipped (key missing)", 10, 0
+s_ref_restarted: db "restarted", 0
+s_ref_stopped: db "stopped", 0
+s_ref_direct: db "direct", 0
+s_note_healed: db "NOTE: Preserved updated native agy -> %s and restored ASM wrapper.", 10, 0
 sc_test: db "test", 0
 sc_proxy_ns: db "proxy", 0
 s_flag_pver: db "--provider-version", 0
@@ -320,6 +329,7 @@ s_fmt_version: db "AGY_WRAPPER_VERSION: ", AGY_VERSION_STR, 10, "SCHEMA_VERSION:
 s_fmt_version: db "AGY_WRAPPER_VERSION: ", AGY_VERSION_STR, 10, "SCHEMA_VERSION: %d", 10, "PLATFORM: linux-x86_64", 10, "NATIVE_BIN: %s", 10, 0
 %endif
 k_version_c: db "version", 0
+k_pid_c: db "pid", 0
 s_ver_str_c: db AGY_VERSION_STR, 0
 k_usageInd: db "usageIndicators", 0
 v_context: db "context", 0
@@ -416,6 +426,7 @@ db "  key-status [<id>]            Show KEY_STATUS, proxy state, and MODELS_COUN
 db "  status [<id>]                Alias for key-status", 10
 db "  clear-key [<id>]             Stop proxy and delete saved API key", 10
 db "  sync [<id>]                  Sync /v1/models into provider settings.json", 10
+db "  refresh                      Sync all configured providers and restart active proxies", 10
 db "  config [<id>] [options]      Show or tune proxy/model settings (--set K=V, --unset K, --model M)", 10
 db "  models [<id>]                List available models for provider", 10
 db "  start|stop|restart [<id>]    Control provider background proxy", 10
@@ -1019,6 +1030,77 @@ pop r12
 pop rbp
 pop rbx
 ret
+; int file_has_wrapper_marker(const char *path)
+file_has_wrapper_marker:
+push rbx
+push r12
+push r13
+ALLOC_STACK 4240
+mov rbx, rdi
+xor eax, eax
+test rbx, rbx
+jz .done
+mov rdi, rbx
+lea rsi, [rsp+4096]
+call file_stat
+test eax, eax
+jnz .no
+mov r12, [rsp+4096+STAT_OFF_SIZE]
+cmp r12, 20
+jl .no
+cmp r12, 2097152
+jbe .scan_full
+mov rdi, rbx
+xor esi, esi
+call open wrt ..plt
+test eax, eax
+js .no
+mov r12d, eax
+mov edi, r12d
+lea rsi, [rsp]
+mov edx, 4096
+call read wrt ..plt
+mov r13, rax
+mov edi, r12d
+call close wrt ..plt
+cmp r13, 20
+jl .no
+lea rdi, [rsp]
+mov rsi, r13
+lea rdx, [rel s_wrapper_sig]
+mov ecx, 20
+call memmem wrt ..plt
+test rax, rax
+setnz al
+movzx eax, al
+jmp .done
+.scan_full:
+mov rdi, rbx
+lea rsi, [rsp+4224]
+call read_file_all
+test rax, rax
+jz .no
+mov r12, rax
+mov rdi, r12
+mov rsi, [rsp+4224]
+lea rdx, [rel s_wrapper_sig]
+mov ecx, 20
+call memmem wrt ..plt
+mov r13, rax
+mov rdi, r12
+call free wrt ..plt
+test r13, r13
+setnz al
+movzx eax, al
+jmp .done
+.no:
+xor eax, eax
+.done:
+add rsp, 4240
+pop r13
+pop r12
+pop rbx
+ret
 ; const char *find_native_agy_bin(arena_t *a)
 find_native_agy_bin:
 push rbx
@@ -1362,6 +1444,18 @@ jmp .wait_l
 mov rdi, rbx
 mov esi, SIGKILL
 call kill wrt ..plt
+xor r12d, r12d
+.wait_k:
+cmp r12d, 10
+jae .done
+mov rdi, rbx
+call pid_is_alive
+test eax, eax
+jz .done
+mov edi, 50000
+call usleep wrt ..plt
+inc r12d
+jmp .wait_k
 .done:
 add rsp, 8
 pop r12
@@ -1843,47 +1937,146 @@ stop_proxy:
 push rbx
 push rbp
 push r12
-sub rsp, 64
-; [0..39]=rt, [40]=len, [48]=pid_val
+push r13
+push r14
+push r15
+sub rsp, 136
+; [0..39]=rt, [40]=len, [48]=pid_val, [56..119]=fn_buf, [120]=legacy_pid
 mov rbx, rdi
 mov rbp, rsi
 mov r12, rdx
 mov rdi, [r12+RENV_PORT]
 lea rsi, [rsp+48]
 call parse_i64_strict
+test eax, eax
+jz .done
+mov r13, [rsp+48]
+cmp r13, 0
+jle .done
 mov rdi, rbx
 mov rsi, rbp
-mov rdx, [rsp+48]
+mov rdx, r13
 lea rcx, [rsp]
 call get_proxy_runtime_files
 mov rdi, [rsp+RT_PID_FILE]
 call is_regular_file
 test eax, eax
-jz .rm_files
+jz .chk_legacy
 mov rdi, [rsp+RT_PID_FILE]
 lea rsi, [rsp+40]
 call read_file_all
 test rax, rax
-jz .rm_files
-mov r12, rax
-mov rdi, r12
+jz .chk_legacy
+mov r14, rax
+mov rdi, r14
 call cstr_trim_inplace
-mov rdi, r12
+mov rdi, r14
 lea rsi, [rsp+48]
 call parse_i64_strict
-mov ebp, eax
-mov rdi, r12
+mov r15d, eax
+mov rdi, r14
 call free wrt ..plt
-test ebp, ebp
-jz .rm_files
+test r15d, r15d
+jz .chk_legacy
 mov rdi, [rsp+48]
+cmp rdi, 1
+jle .chk_legacy
+call terminate_pid
+.chk_legacy:
+lea rdi, [rsp+56]
+mov esi, 64
+lea rdx, [rel s_fmt_proxy_pid]
+mov rcx, r13
+xor eax, eax
+call snprintf wrt ..plt
+mov rdi, rbx
+mov rsi, [rsp+RT_STATE_DIR]
+lea rdx, [rsp+56]
+call arena_path_join
+mov [rsp+120], rax
+mov rdi, rax
+mov rsi, [rsp+RT_PID_FILE]
+call strcmp wrt ..plt
+test eax, eax
+jz .chk_health
+mov rdi, [rsp+120]
+call is_regular_file
+test eax, eax
+jz .rm_legacy
+mov rdi, [rsp+120]
+lea rsi, [rsp+40]
+call read_file_all
+test rax, rax
+jz .rm_legacy
+mov r14, rax
+mov rdi, r14
+call cstr_trim_inplace
+mov rdi, r14
+lea rsi, [rsp+48]
+call parse_i64_strict
+mov r15d, eax
+mov rdi, r14
+call free wrt ..plt
+test r15d, r15d
+jz .rm_legacy
+mov rdi, [rsp+48]
+cmp rdi, 1
+jle .rm_legacy
+call terminate_pid
+.rm_legacy:
+mov rdi, [rsp+120]
+call unlink wrt ..plt
+lea rdi, [rsp+56]
+mov esi, 64
+lea rdx, [rel s_fmt_proxy_auto]
+mov rcx, r13
+xor eax, eax
+call snprintf wrt ..plt
+mov rdi, rbx
+mov rsi, [rsp+RT_STATE_DIR]
+lea rdx, [rsp+56]
+call arena_path_join
+mov rdi, rax
+call unlink wrt ..plt
+.chk_health:
+mov rdi, rbx
+mov rsi, [r12+RENV_HOST]
+mov rdx, r13
+xor ecx, ecx
+call fetch_proxy_health
+test rax, rax
+jz .rm_files
+mov r14, rax
+mov rdi, r14
+lea rsi, [rel k_provider]
+lea rdx, [rel s_empty]
+call json_obj_get_str
+cmp byte [rax], 0
+je .health_pid
+mov rdi, rax
+mov rsi, rbp
+call strcmp wrt ..plt
+test eax, eax
+jnz .rm_files
+.health_pid:
+mov rdi, r14
+lea rsi, [rel k_pid_c]
+xor edx, edx
+call json_obj_get_int
+cmp rax, 1
+jle .rm_files
+mov rdi, rax
 call terminate_pid
 .rm_files:
 mov rdi, [rsp+RT_PID_FILE]
 call unlink wrt ..plt
 mov rdi, [rsp+RT_AUTOSTART]
 call unlink wrt ..plt
-add rsp, 64
+.done:
+add rsp, 136
+pop r15
+pop r14
+pop r13
 pop r12
 pop rbp
 pop rbx
@@ -3180,6 +3373,93 @@ xor edx, edx
 xor ecx, ecx
 call build_child_env
 mov rdx, rax
+mov rdi, [rsp+4464]
+test rdi, rdi
+jz .nat_direct_exec
+lea rsi, [rel ps_update]
+call strcmp wrt ..plt
+test eax, eax
+jnz .nat_direct_exec
+; agy update: snapshot own wrapper bytes, run child, restore wrapper if overwritten
+mov r12, rdx
+mov qword [rsp+4528], 0
+mov qword [rsp+4536], 0
+%ifdef WIN64
+lea rdi, [rsp+336]
+mov esi, 4096
+call win64_get_self_exe
+%else
+lea rdi, [rel s_proc_self_exe]
+lea rsi, [rsp+336]
+mov edx, 4095
+call readlink wrt ..plt
+test rax, rax
+jle .upd_no_self
+mov byte [rsp+336+rax], 0
+%endif
+lea rdi, [rsp+336]
+lea rsi, [rsp+4536]
+call read_file_all
+mov [rsp+4528], rax
+.upd_no_self:
+%ifdef WIN64
+mov rdi, [rsp+4472]
+mov rsi, r14
+mov rdx, r12
+call win64_exec_child
+mov ebx, eax
+%else
+call fork wrt ..plt
+test eax, eax
+js .upd_fork_fail
+jnz .upd_parent
+mov rdi, [rsp+4472]
+mov rsi, r14
+mov rdx, r12
+call execve wrt ..plt
+mov edi, 127
+call _exit wrt ..plt
+.upd_parent:
+mov ebx, eax
+mov edi, ebx
+lea rsi, [rsp+4520]
+xor edx, edx
+call waitpid wrt ..plt
+mov eax, [rsp+4520]
+mov ebx, eax
+shr ebx, 8
+and ebx, 0xFF
+jmp .upd_after
+.upd_fork_fail:
+mov ebx, 1
+%endif
+.upd_after:
+cmp qword [rsp+4528], 0
+je .upd_ret
+lea rdi, [rsp+336]
+call file_has_wrapper_marker
+test eax, eax
+jnz .upd_free
+lea rdi, [rsp+336]
+mov rsi, [rsp+4472]
+call rename wrt ..plt
+lea rdi, [rsp+336]
+mov rsi, [rsp+4528]
+mov rdx, [rsp+4536]
+mov ecx, 0x1ED
+call write_text_atomic
+mov edi, STDOUT_FD
+lea rsi, [rel s_note_healed]
+mov rdx, [rsp+4472]
+xor eax, eax
+call dprintf wrt ..plt
+.upd_free:
+mov rdi, [rsp+4528]
+call free wrt ..plt
+.upd_ret:
+mov eax, ebx
+jmp .done
+.nat_direct_exec:
 %ifdef WIN64
 mov rdi, [rsp+4472]
 mov rsi, r14
@@ -4111,6 +4391,12 @@ lea rsi, [rel sc_doctor]
 call strcmp wrt ..plt
 test eax, eax
 jz .cmd_doctor
+; refresh
+mov rdi, r12
+lea rsi, [rel sc_refresh]
+call strcmp wrt ..plt
+test eax, eax
+jz .cmd_refresh
 ; test
 mov rdi, r12
 lea rsi, [rel sc_test]
@@ -4148,6 +4434,103 @@ mov rdx, [rsp+96]
 add rdx, 8
 call handle_provider_command
 jmp .done
+.cmd_refresh:
+mov rsi, [rsp+72]
+shl rsi, 3
+add rsi, 8
+mov rdi, [rsp+80]
+call arena_alloc
+mov r12, rax
+mov rdi, [rsp+64]
+mov rsi, [rsp+72]
+mov rdx, r12
+call ordered_provider_ids
+mov r13, rax
+xor r14d, r14d
+.rf_l:
+cmp r14, r13
+jae .ok0
+mov rdx, [r12+r14*8]
+mov rdi, [rsp+64]
+mov rsi, [rsp+72]
+call find_provider_manifest
+test rax, rax
+jz .rf_next
+mov r15, rax
+lea rdi, [r15+PM_KIND]
+lea rsi, [rel s_native]
+call strcmp wrt ..plt
+test eax, eax
+je .rf_next
+mov rdi, [rsp+80]
+mov rsi, r15
+xor edx, edx
+lea rcx, [rsp+4208]
+call resolve_provider_env
+mov rax, [rsp+4208+RENV_API_KEY]
+cmp byte [rax], 0
+jne .rf_has_key
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_ref_skip]
+mov rdx, r15
+xor eax, eax
+call dprintf wrt ..plt
+jmp .rf_next
+.rf_has_key:
+mov rdi, [rsp+80]
+mov rsi, r15
+lea rdx, [rsp+4432]
+call get_provider_paths
+mov rdi, r15
+xor esi, esi
+mov edx, 1
+mov rcx, [rsp+4432+PPATH_REPORT]
+xor r8d, r8d
+call sync_provider_models
+mov rdi, [rsp+4432+PPATH_SETTINGS]
+call count_configured_models
+mov [rsp+4528], rax
+lea rdi, [r15+PM_KIND]
+lea rsi, [rel s_proxy]
+call strcmp wrt ..plt
+test eax, eax
+je .rf_proxy
+lea rbx, [rel s_ref_direct]
+jmp .rf_print
+.rf_proxy:
+mov rdi, [rsp+4208+RENV_PORT]
+lea rsi, [rsp+4536]
+call parse_i64_strict
+mov rdi, [rsp+80]
+mov rsi, [rsp+4208+RENV_HOST]
+mov rdx, [rsp+4536]
+xor ecx, ecx
+call fetch_proxy_health
+test rax, rax
+jnz .rf_restart
+lea rbx, [rel s_ref_stopped]
+jmp .rf_print
+.rf_restart:
+mov rdi, [rsp+80]
+mov rsi, r15
+lea rdx, [rsp+4208]
+call stop_proxy
+mov rdi, [rsp+80]
+mov rsi, r15
+lea rdx, [rsp+4208]
+call start_proxy
+lea rbx, [rel s_ref_restarted]
+.rf_print:
+mov edi, STDOUT_FD
+lea rsi, [rel s_fmt_ref_ok]
+mov rdx, r15
+mov rcx, [rsp+4528]
+mov r8, rbx
+xor eax, eax
+call dprintf wrt ..plt
+.rf_next:
+inc r14
+jmp .rf_l
 .cmd_doctor:
 ; [4208..4431]=renv(224B), [4432..4503]=ppaths(72B), [4504..4527]=body_sb(24B), [4528]=status, [4536]=ra, [4544]=t0, [4552]=hdr_ptr
 mov rdi, [rsp+80]

@@ -3787,11 +3787,21 @@ jmp .set_err_out
 xor eax, eax
 cmp r12, 429
 je .is_ret
+cmp r12, 500
+je .is_ret
 cmp r12, 502
 je .is_ret
 cmp r12, 503
 je .is_ret
 cmp r12, 504
+je .is_ret
+cmp r12, 520
+je .is_ret
+cmp r12, 522
+je .is_ret
+cmp r12, 524
+je .is_ret
+cmp r12, 525
 je .is_ret
 jmp .not_ret
 .is_ret:
@@ -4492,9 +4502,9 @@ ret
 section .rodata
 align 8
 trans_delays_ms:
-dq 1500, 3500, 0
+dq 1500, 4000, 8000, 0
 rl_delays_ms:
-dq 4000, 10000, 20000, 0
+dq 3000, 8000, 18000, 0
 section .text
 ; Helper: read full HTTP request from client_fd -> method, path, headers(J_OBJ lowercased keys), body_sb
 read_http_request:
@@ -6274,7 +6284,7 @@ mov ecx, 120
 call parse_i64_clamped
 mov [rel g_max_retry_wait], rax
 mov rdi, [rsp+72+RENV_DEADLINE]
-mov esi, 10
+mov esi, 35
 xor edx, edx
 mov ecx, 120
 call parse_i64_clamped
