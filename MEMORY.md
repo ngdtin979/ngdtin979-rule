@@ -2,7 +2,7 @@
 
 ## 1. Tổng quan & Mục tiêu
 - Kiến trúc thuần **NASM `x86_64` Assembly + GNU `ld`** (zero Python, zero wrapper shell): biên dịch thành một binary multi-call duy nhất cho **Linux `x86_64`** (`bin/agy` ELF64) và **Windows `x86_64`** (`bin/agy.exe` PE64), build + kiểm thử tự động trên GitHub Actions.
-- Mục tiêu: Cung cấp Root Rules toàn cục (`~/.gemini/AGENTS.md`, `~/.gemini/config/rules/`), global skills (`/agy-provider`, `/auto-compact`, `/team`), subagents (`team-worker`, `team-critic`, `team-auditor`), hook `PreInvocation` đa vai trò (`auto_compact_guard`), proxy tối ưu prompt cache + reasoning `max`, và skip quyền mức runtime trong `settings.json`.
+- Mục tiêu: Cung cấp Root Rules toàn cục (`~/.gemini/AGENTS.md`, `~/.gemini/config/rules/`), global skills (`/agy-provider`, `/auto-compact`, `/commander`, `/team`), subagents (`team-worker`, `team-critic`, `team-auditor`), hook `PreInvocation` đa vai trò (`auto_compact_guard`), proxy tối ưu prompt cache + reasoning `max`, và skip quyền mức runtime trong `settings.json`.
 
 ## 2. Cấu trúc & Tệp Lõi
 - `Makefile` & `src/abi.inc`: Build dual-OS (`-f elf64` + `libc`/`libcurl` cho Linux; `-f win64 -DWIN64` với `%define wrt` / `%define ..plt` cho Windows).
@@ -27,7 +27,8 @@
 - Chuẩn hóa toàn bộ codebase dùng SysV ABI nội bộ + `win64_rt.asm`/`win64_http.asm` adapter (`snprintf` đổi `%ld` -> `%lld` cho Win64 UCRT, `_O_BINARY` + mapping cờ `O_CREAT/TRUNC/APPEND`, `setsockopt` `SO_REUSEADDR`, `--allow-multiple-definition` trong `WIN_LDFLAGS`, và macro `ALLOC_STACK` trong `src/abi.inc` probe từng bước `3584` byte chống lỗi guard-page Windows với frame `>= 4096` byte).
 - Trên Windows Git Bash (`HOME=/tmp/...`), POSIX path bị Win32 `CreateFileA` từ chối; `get_home_dir` và `cli_get_home` bỏ qua `HOME` bắt đầu bằng single `/` để rơi sang `USERPROFILE`.
 - Ngưỡng hook `400K` token + cooldown `24` bước bảo toàn prefix prompt cache cho model `512K`–`1M`.
+- `stop_proxy` phải kiểm tra thêm `proxy-<port>.pid` (đời cũ) và fallback đọc `"pid"` từ `/health` (đối chiếu `provider` trước khi gửi tín hiệu, `terminate_pid` chờ ngắn sau `SIGKILL`) để hot-reload không bỏ sót proxy cũ.
 
 ## 6. Trạng thái Hiện tại & Đầu việc Mở
-- **v3.6.0**: Gỡ bỏ toàn bộ `tests/`, workflow cũ (`bootstrap-guards.yml`), cờ legacy `--hook-compact`, dead code/data/externs/over-exported globals trong `src/`, và tối giản `Makefile` + `.github/workflows/build.yml` + tài liệu.
-- Kiểm chứng: `make clean && make strip && make win64-obj` sạch, zero unreferenced global symbols qua `nm`, smoke-test `PreToolUse`/`SessionStart`/CLI và `agy provider doctor vilao` đạt.
+- **v3.6.0+ (`/commander`)**: Bổ sung `skills/commander/SKILL.md` điều phối chéo phiên qua `ConversationService` (`ListConversations`, `GetConversation`, `CreateConversation`, `UpdateConversation`), `transcript.jsonl`, và `agy --provider <id> --resume <id> -p` (chỉ gửi khi `runState == "RUN_STATE_IDLE"`, giữ đúng provider của phiên).
+- Kiểm chứng: `make clean && make strip && make win64-obj` sạch, `agy provider restart tokenrouter` diệt sạch proxy cũ (`proxy-18790.pid` và `/health` `"pid"`), `agy provider doctor tokenrouter` đạt `DOCTOR_STATUS: OK`.

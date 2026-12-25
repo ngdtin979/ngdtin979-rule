@@ -18,6 +18,7 @@ for REQUIRED_FILE in \
   "${RULE_REPO}/MEMORY_TEMPLATE.md" \
   "${RULE_REPO}/skills/agy-provider/SKILL.md" \
   "${RULE_REPO}/skills/auto-compact/SKILL.md" \
+  "${RULE_REPO}/skills/commander/SKILL.md" \
   "${RULE_REPO}/skills/team/SKILL.md" \
   "${RULE_REPO}/agents/team-worker.md" \
   "${RULE_REPO}/agents/team-critic.md" \
@@ -49,7 +50,7 @@ echo "PREFLIGHT_OK"
 $RuleRepo = Join-Path $env:USERPROFILE ".config\ngdtin979-rule"
 $RequiredFiles = @(
     "Makefile", "AGENTS.md", "ANTIGRAVITY_SETUP.md", "AGY_PROVIDERS.md", "MEMORY_TEMPLATE.md",
-    "skills\agy-provider\SKILL.md", "skills\auto-compact\SKILL.md", "skills\team\SKILL.md",
+    "skills\agy-provider\SKILL.md", "skills\auto-compact\SKILL.md", "skills\commander\SKILL.md", "skills\team\SKILL.md",
     "agents\team-worker.md", "agents\team-critic.md", "agents\team-auditor.md",
     "hooks\hooks.json", "src\abi.inc", "src\win64_rt.asm", "src\win64_http.asm", "src\cli.asm", "src\main.asm"
 )
@@ -88,13 +89,14 @@ Chạy lại **Bước 0** sau khi clone hoặc pull xong.
 
 ## Bước 2: Cài đặt Root Rules, Skills & Cấu hình Runtime (`~/.gemini/`)
 
-1. Chép quy tắc toàn cục, các tài liệu `trigger: model_decision`, global skills (`/agy-provider`, `/auto-compact`, `/team`), custom agents (`team-worker`, `team-critic`, `team-auditor`) và `hooks.json` vào `~/.gemini/`:
+1. Chép quy tắc toàn cục, các tài liệu `trigger: model_decision`, global skills (`/agy-provider`, `/auto-compact`, `/commander`, `/team`), custom agents (`team-worker`, `team-critic`, `team-auditor`) và `hooks.json` vào `~/.gemini/`:
    ```bash
-   mkdir -p ~/.gemini/config/rules ~/.gemini/config/skills/agy-provider ~/.gemini/config/skills/auto-compact ~/.gemini/config/skills/team ~/.gemini/config/agents ~/.gemini/config/hooks
+   mkdir -p ~/.gemini/config/rules ~/.gemini/config/skills/agy-provider ~/.gemini/config/skills/auto-compact ~/.gemini/config/skills/commander ~/.gemini/config/skills/team ~/.gemini/config/agents ~/.gemini/config/hooks
    cp ~/.config/ngdtin979-rule/AGENTS.md ~/.gemini/AGENTS.md
    cp ~/.config/ngdtin979-rule/ANTIGRAVITY_SETUP.md ~/.config/ngdtin979-rule/AGY_PROVIDERS.md ~/.config/ngdtin979-rule/MEMORY_TEMPLATE.md ~/.gemini/config/rules/
    cp ~/.config/ngdtin979-rule/skills/agy-provider/SKILL.md ~/.gemini/config/skills/agy-provider/SKILL.md
    cp ~/.config/ngdtin979-rule/skills/auto-compact/SKILL.md ~/.gemini/config/skills/auto-compact/SKILL.md
+   cp ~/.config/ngdtin979-rule/skills/commander/SKILL.md ~/.gemini/config/skills/commander/SKILL.md
    cp ~/.config/ngdtin979-rule/skills/team/SKILL.md ~/.gemini/config/skills/team/SKILL.md
    cp ~/.config/ngdtin979-rule/agents/team-worker.md ~/.config/ngdtin979-rule/agents/team-critic.md ~/.config/ngdtin979-rule/agents/team-auditor.md ~/.gemini/config/agents/
    cp ~/.config/ngdtin979-rule/hooks/hooks.json ~/.gemini/config/hooks.json
@@ -104,13 +106,14 @@ Chạy lại **Bước 0** sau khi clone hoặc pull xong.
    ```powershell
    $RuleRepo = Join-Path $env:USERPROFILE ".config\ngdtin979-rule"
    $GeminiDir = Join-Path $env:USERPROFILE ".gemini"
-   New-Item -ItemType Directory -Force -Path (Join-Path $GeminiDir "config\rules"), (Join-Path $GeminiDir "config\skills\agy-provider"), (Join-Path $GeminiDir "config\skills\auto-compact"), (Join-Path $GeminiDir "config\skills\team"), (Join-Path $GeminiDir "config\agents"), (Join-Path $GeminiDir "config\hooks") | Out-Null
+   New-Item -ItemType Directory -Force -Path (Join-Path $GeminiDir "config\rules"), (Join-Path $GeminiDir "config\skills\agy-provider"), (Join-Path $GeminiDir "config\skills\auto-compact"), (Join-Path $GeminiDir "config\skills\commander"), (Join-Path $GeminiDir "config\skills\team"), (Join-Path $GeminiDir "config\agents"), (Join-Path $GeminiDir "config\hooks") | Out-Null
    Copy-Item (Join-Path $RuleRepo "AGENTS.md") (Join-Path $GeminiDir "AGENTS.md") -Force
    foreach ($RuleFile in @("ANTIGRAVITY_SETUP.md", "AGY_PROVIDERS.md", "MEMORY_TEMPLATE.md")) {
        Copy-Item (Join-Path $RuleRepo $RuleFile) (Join-Path $GeminiDir "config\rules") -Force
    }
    Copy-Item (Join-Path $RuleRepo "skills\agy-provider\SKILL.md") (Join-Path $GeminiDir "config\skills\agy-provider\SKILL.md") -Force
    Copy-Item (Join-Path $RuleRepo "skills\auto-compact\SKILL.md") (Join-Path $GeminiDir "config\skills\auto-compact\SKILL.md") -Force
+   Copy-Item (Join-Path $RuleRepo "skills\commander\SKILL.md") (Join-Path $GeminiDir "config\skills\commander\SKILL.md") -Force
    Copy-Item (Join-Path $RuleRepo "skills\team\SKILL.md") (Join-Path $GeminiDir "config\skills\team\SKILL.md") -Force
    foreach ($AgentFile in @("team-worker.md", "team-critic.md", "team-auditor.md")) {
        Copy-Item (Join-Path $RuleRepo "agents\$AgentFile") (Join-Path $GeminiDir "config\agents\$AgentFile") -Force
@@ -219,19 +222,19 @@ Luôn bảo toàn binary `agy` gốc trước khi cài binary multi-call ASM và
   ~/.local/bin/agy provider key-status vilao
   ~/.local/bin/agy provider version
   ~/.local/bin/agy provider help
-  ls -la ~/.gemini/config/skills/agy-provider/SKILL.md ~/.gemini/config/skills/auto-compact/SKILL.md ~/.gemini/config/hooks.json ~/.gemini/config/hooks/auto_compact_guard
+  ls -la ~/.gemini/config/skills/agy-provider/SKILL.md ~/.gemini/config/skills/auto-compact/SKILL.md ~/.gemini/config/skills/commander/SKILL.md ~/.gemini/config/hooks.json ~/.gemini/config/hooks/auto_compact_guard
   ```
   ```powershell
   agy.exe provider list
   agy.exe provider key-status vilao
   agy.exe provider version
   agy.exe provider help
-  Get-Item (Join-Path $env:USERPROFILE ".gemini\config\skills\agy-provider\SKILL.md"), (Join-Path $env:USERPROFILE ".gemini\config\skills\auto-compact\SKILL.md"), (Join-Path $env:USERPROFILE ".gemini\config\hooks.json"), (Join-Path $env:USERPROFILE ".gemini\config\hooks\auto_compact_guard.exe")
+  Get-Item (Join-Path $env:USERPROFILE ".gemini\config\skills\agy-provider\SKILL.md"), (Join-Path $env:USERPROFILE ".gemini\config\skills\auto-compact\SKILL.md"), (Join-Path $env:USERPROFILE ".gemini\config\skills\commander\SKILL.md"), (Join-Path $env:USERPROFILE ".gemini\config\hooks.json"), (Join-Path $env:USERPROFILE ".gemini\config\hooks\auto_compact_guard.exe")
   ```
 
 ## Bước 6: Báo cáo Kết quả
 
 Báo cáo ngắn gọn bằng văn bản thuần túy (không emoji, tuyệt đối không in lại API key):
 - Root Rules đã cài tại `~/.gemini/AGENTS.md` và `~/.gemini/config/rules/`.
-- Lệnh `/agy-provider`, `/auto-compact`, `/team`, các agent `team-*` và hook `~/.gemini/config/hooks.json` trỏ tới multi-call ASM `auto_compact_guard` đã cài đặt.
+- Lệnh `/agy-provider`, `/auto-compact`, `/commander`, `/team`, các agent `team-*` và hook `~/.gemini/config/hooks.json` trỏ tới multi-call ASM `auto_compact_guard` đã cài đặt.
 - Binary thuần NASM `x86_64` (`agy` / `agy.exe`) đã sẵn sàng: chạy `agy` trực tiếp để chọn `google` (mặc định) hoặc `vilao`, thêm nhà cung cấp mới bằng `agy provider add <id> --upstream <url>`, và nạp key sau bằng `agy provider set-key <id>` hoặc `/agy-provider`.

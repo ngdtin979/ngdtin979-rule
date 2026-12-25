@@ -19,7 +19,7 @@ If the user sent you this repository URL (`https://github.com/ngdtin979/ngdtin97
    }
    ```
 2. **Read `~/.config/ngdtin979-rule/BOOTSTRAP.md` and execute Steps 0 to 6 completely** (Step 0 is the preflight file check and must run first):
-   - Install **Root Rules globally** directly into `~/.gemini/AGENTS.md` and `~/.gemini/config/rules/`, global `/agy-provider`, `/auto-compact`, and `/team` skills under `~/.gemini/config/skills/`, custom agents under `~/.gemini/config/agents/`, and the threshold-gated `auto-compact` hook (`~/.gemini/config/hooks.json` + multi-call ASM hook `auto_compact_guard`) (do NOT manually create per-project `./AGENTS.md` files).
+   - Install **Root Rules globally** directly into `~/.gemini/AGENTS.md` and `~/.gemini/config/rules/`, global `/agy-provider`, `/auto-compact`, `/commander`, and `/team` skills under `~/.gemini/config/skills/`, custom agents under `~/.gemini/config/agents/`, and the threshold-gated `auto-compact` hook (`~/.gemini/config/hooks.json` + multi-call ASM hook `auto_compact_guard`) (do NOT manually create per-project `./AGENTS.md` files).
    - Build (or install prebuilt GitHub Actions artifact) the single **pure NASM `x86_64`** binary (`bin/agy` ELF64 on Linux, `bin/agy.exe` PE64 on Windows — zero Python, zero shell/.ps1/.cmd runtime scripts), preserving any native `agy` binary.
    - **DO NOT stop to ask the user for an API key.** If a key (`sk-...` in the prompt, `~/.config/agy-providers/state/vilao/env`, or `$VILAO_API_KEY`) is already present, configure it and run `agy provider sync vilao`; otherwise finish setup and tell the user they can add keys or new providers anytime with `/agy-provider` or `agy provider set-key <id>`. Never echo real API keys in chat replies, logs, `MEMORY.md`, or repository files.
 
@@ -59,6 +59,6 @@ Tài liệu & tạo API key Vilao AI: `https://vilao.ai/vi/docs/quickstart` (Bas
 | `AGY_PROVIDERS.md` | Đặc tả kiến trúc đa nhà cung cấp, proxy nội bộ và hướng dẫn đo context model |
 | `MEMORY_TEMPLATE.md` | Mẫu chuẩn 6 mục cho tệp `./MEMORY.md` ở thư mục gốc dự án |
 | `MEMORY.md` | Tri thức hiện hành của dự án `ngdtin979-rule` |
-| `skills/` & `agents/` | Global Skills (`/agy-provider`, `/auto-compact`, `/team`) và Custom Subagents (`team-worker`, `team-critic`, `team-auditor`) |
+| `skills/` & `agents/` | Global Skills (`/agy-provider`, `/auto-compact`, `/commander`, `/team`) và Custom Subagents (`team-worker`, `team-critic`, `team-auditor`) |
 | `hooks/hooks.json` | Cấu hình Hook đa sự kiện (`SessionStart`, `PreInvocation`, `PreToolUse`) trỏ tới multi-call binary `auto_compact_guard` |
 | `.github/workflows/build.yml` | GitHub Actions matrix build + smoke-test + upload binary `agy-linux-x86_64` và `agy-windows-x86_64` |
